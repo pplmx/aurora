@@ -295,6 +295,9 @@ const (
 
 	deleteLotteryVRFKeySQL = `DELETE FROM lottery_vrf_keys WHERE record_id = ?`
 
+	deleteLotteryFTSRowByIDSQL = `DELETE FROM lottery_records_fts
+		WHERE rowid IN (SELECT rowid FROM lottery_records WHERE id = ?)`
+
 	upsertLotteryVRFKeySQL = `INSERT INTO lottery_vrf_keys (record_id, public_key)
 		VALUES (?, ?)
 		ON CONFLICT(record_id) DO UPDATE SET public_key = excluded.public_key`
@@ -490,6 +493,15 @@ func lotteryRecordInsertArgs(record *lottery.LotteryRecord) []any {
 }
 
 func saveLotteryRecord(exec lotteryExec, record *lottery.LotteryRecord) error {
+	// INSERT OR REPLACE reuses or replaces the row, but SQLite only fires the
+	// AFTER DELETE trigger when recursive triggers are enabled (they are not),
+	// so a replaced record would keep its old FTS row at the old rowid. The
+	// search re-check hides such a row, but the index would grow one orphan per
+	// replacement and a later rowid reuse could point at the wrong text. Clear
+	// the id's old index row first; the INSERT trigger fills the new one.
+	if _, err := exec.Exec(deleteLotteryFTSRowByIDSQL, record.ID); err != nil {
+		return err
+	}
 	_, err := exec.Exec(insertLotteryRecordSQL, lotteryRecordInsertArgs(record)...)
 	if err != nil {
 		return err
