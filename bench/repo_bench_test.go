@@ -558,12 +558,12 @@ func BenchmarkBlockchainLoad(b *testing.B) {
 	if err != nil {
 		b.Fatalf("prepare block seed: %v", err)
 	}
+	defer func() { _ = stmt.Close() }()
 	for _, blk := range mem.Blocks[1:] {
 		if _, err := stmt.Exec(blk.Height, string(blk.Hash), string(blk.PrevHash), string(blk.Data), blk.Nonce, blk.Timestamp, blk.Timestamp); err != nil {
 			b.Fatalf("seed block %d: %v", blk.Height, err)
 		}
 	}
-	_ = stmt.Close()
 	if err := tx.Commit(); err != nil {
 		b.Fatalf("commit block seed: %v", err)
 	}
