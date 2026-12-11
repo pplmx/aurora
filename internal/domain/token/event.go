@@ -212,3 +212,58 @@ func (e *ApproveEvent) Payload() []byte {
 	}
 	return data
 }
+
+// TokenCreatedEvent represents the creation of a token. It carries the
+// metadata the new token was registered with, not a value movement: creation
+// writes the token row and the owner's opening balance without appending a
+// chain block, so unlike mint/transfer/burn it has no block height.
+type TokenCreatedEvent struct {
+	id          string
+	tokenID     TokenID
+	name        string
+	symbol      string
+	totalSupply *Amount
+	owner       PublicKey
+	decimals    int8
+	timestamp   time.Time
+}
+
+func NewTokenCreatedEvent(tokenID TokenID, name, symbol string, totalSupply *Amount, owner PublicKey, decimals int8) *TokenCreatedEvent {
+	return &TokenCreatedEvent{
+		id:          uuid.New().String(),
+		tokenID:     tokenID,
+		name:        name,
+		symbol:      symbol,
+		totalSupply: totalSupply,
+		owner:       owner,
+		decimals:    decimals,
+		timestamp:   time.Now(),
+	}
+}
+
+func (e *TokenCreatedEvent) ID() string           { return e.id }
+func (e *TokenCreatedEvent) TokenID() TokenID     { return e.tokenID }
+func (e *TokenCreatedEvent) Name() string         { return e.name }
+func (e *TokenCreatedEvent) Symbol() string       { return e.symbol }
+func (e *TokenCreatedEvent) TotalSupply() *Amount { return e.totalSupply }
+func (e *TokenCreatedEvent) Owner() PublicKey     { return e.owner }
+func (e *TokenCreatedEvent) Decimals() int8       { return e.decimals }
+func (e *TokenCreatedEvent) Timestamp() time.Time { return e.timestamp }
+
+func (e *TokenCreatedEvent) EventType() string   { return "token.create" }
+func (e *TokenCreatedEvent) Module() string      { return "token" }
+func (e *TokenCreatedEvent) AggregateID() string { return string(e.tokenID) }
+func (e *TokenCreatedEvent) Payload() []byte {
+	payload := map[string]interface{}{
+		"name":         e.name,
+		"symbol":       e.symbol,
+		"total_supply": e.totalSupply.String(),
+		"owner":        base64.StdEncoding.EncodeToString(e.owner),
+		"decimals":     e.decimals,
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return nil
+	}
+	return data
+}

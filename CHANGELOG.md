@@ -23,6 +23,15 @@ current instructions.
   and returns an ordinary, safely retryable database error. The sentinel, its
   API/CLI mappings and the `pending_events` outbox stay in place for
   non-transactional assemblies and for rows written by older binaries.
+- **Creating a token now has an audit trail (R17)**: `token create` was the
+  only token write that never recorded an `events` row, so a created token had
+  no audit record. `CreateToken` now writes a `token.create` event (name,
+  symbol, total supply, owner, decimals) on the same SQLite transaction as the
+  token row and the owner's opening balance: a committed create always has its
+  audit row, a failed audit write rolls the create back like the other token
+  writes (ordinary retryable error, not `AUDIT_PUBLISH_FAILED`), and duplicate
+  or failed creates write no event. The event has no `block_height` because a
+  create appends no chain block, and `/token/history` remains transfer-only.
 - **Published binaries say what they are**: every release asset now carries the
   platform it runs on, so nothing is published as a bare `Aurora.exe`. The six
   CLI builds ship as `aurora-cli-<os>-<arch>[.exe]`, and the portable Windows

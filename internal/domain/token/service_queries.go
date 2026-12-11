@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+
+	"github.com/pplmx/aurora/internal/domain/errdetail"
 )
 
 func (s *TokenService) CreateToken(req *CreateTokenRequest) (*Token, error) {
@@ -46,16 +48,39 @@ func (s *TokenService) CreateToken(req *CreateTokenRequest) (*Token, error) {
 
 	// CreateToken performs two writes (token row + owner balance) that must
 	// be atomic: a failure between them would otherwise leave a token with
-	// zero owner balance.
+	// zero owner balance. The audit event is captured on the same transaction,
+	// after both writes, so a committed token always has its token.create row
+	// (R17) and a failed audit write rolls the token and balance back.
+	var (
+		event    *TokenCreatedEvent
+		captured bool
+	)
 	err = s.txManager.WithTransaction(func(tx *sql.Tx) error {
 		r := s.txRepo(tx)
 		if err := r.SaveToken(token); err != nil {
 			return err
 		}
-		return r.SetAccountBalance(token.ID(), req.Owner, req.TotalSupply)
+		if err := r.SetAccountBalance(token.ID(), req.Owner, req.TotalSupply); err != nil {
+			return err
+		}
+		event = NewTokenCreatedEvent(token.ID(), token.Name(), token.Symbol(),
+			token.TotalSupply(), token.Owner(), token.Decimals())
+		var captureErr error
+		captured, captureErr = s.recordEvent(tx, event)
+		return captureErr
 	})
 	if err != nil {
 		return nil, err
+	}
+
+	// Fallback only: a bus without EventRecorder (in-memory/fake/test wiring)
+	// keeps the post-commit publish contract. The default SQLite wiring captured
+	// the event above, so publishing again would duplicate the row (and
+	// reintroduce the commit->publish crash window).
+	if !captured {
+		if err := s.eventBus.Publish(event); err != nil {
+			return nil, errdetail.Wrap(ErrAuditPublishFailed, err)
+		}
 	}
 
 	return token, nil

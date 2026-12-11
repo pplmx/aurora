@@ -1648,10 +1648,6 @@ func newMockEventBus(es *mockEventStore) *mockEventBus {
 	return &mockEventBus{eventStore: es}
 }
 
-func newMockEventBusWithErr(es *mockEventStore, err error) *mockEventBus {
-	return &mockEventBus{eventStore: es, err: err}
-}
-
 func (m *mockEventBus) Publish(e events.Event) error {
 	if m.err != nil {
 		return m.err
@@ -1806,7 +1802,7 @@ func TestAuditPublishFailure_OpStillCommits(t *testing.T) {
 	repo := NewMockRepository()
 	eventStore := NewMockEventStore()
 	busErr := errors.New("event store unavailable")
-	eventBus := newMockEventBusWithErr(eventStore, busErr)
+	eventBus := newMockEventBus(eventStore)
 	service := NewService(repo, newMockTxManager(), eventBus, eventStore, newMockReplayProtection(), blockchain.New())
 
 	owner := pubKey(1)
@@ -1818,6 +1814,9 @@ func TestAuditPublishFailure_OpStillCommits(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("CreateToken failed: %v", err)
 	}
+	// CreateToken publishes its own token.create event on the fallback path, so
+	// arm the failure only after the fixture token exists.
+	eventBus.err = busErr
 
 	// Mint commits supply + recipient balance, but the audit publish fails.
 	_, err := service.Mint(&MintRequest{TokenID: "TEST", To: recipient, Amount: NewAmount(500), PrivateKey: priv})

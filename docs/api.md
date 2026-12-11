@@ -146,8 +146,10 @@ AURORA_SERVER_HOST=127.0.0.1 AURORA_SERVER_PORT=9090 ./aurora-api
 `code` 是稳定的机器可读值，脚本按它分支；`error` 是给人看的说明，措辞可能
 调整，不要解析。未被分类的失败返回 `500` 与 `INTERNAL_ERROR`。
 
-默认 SQLite 装配下，token 审计事件与业务写入在同一个 SQLite 事务里提交：审计写
-失败会让整笔操作回滚，接口返回通用的 `500 INTERNAL_ERROR`，调用方可以安全重试。
+默认 SQLite 装配下，token 审计事件与业务写入在同一个 SQLite 事务里提交；创建代币
+（`token create`）也写一条 `token.create` 事件（包含 name、symbol、total_supply、
+owner、decimals，没有 `block_height`，也不进入只读转账流水的 `/token/history`）。
+审计写失败会让整笔操作回滚，接口返回通用的 `500 INTERNAL_ERROR`，调用方可以安全重试。
 `AUDIT_PUBLISH_FAILED` 只属于非事务装配的兜底路径，语义是“操作已提交、审计未持久
 化、不得重试”；见 [phase12-audit-atomic.md](quality/phase12-audit-atomic.md)。
 

@@ -459,10 +459,15 @@ func TestTokenAuditAtomic_CaptureFailureRollsBackWholeOperation(t *testing.T) {
 		t.Run(op.name, func(t *testing.T) {
 			f := newAuditAtomicFixture(t)
 			base := f.defaultBus()
+			keys := newAuditKeys(t)
+			// Seed through the healthy recording service: CreateToken is an
+			// audited operation too, so seeding it through the failing bus
+			// would abort before the operation under test runs.
+			seedSvc := f.service(t, base)
+			op.seed(t, f, seedSvc, keys)
+
 			bus := &failingRecordBus{inner: base, err: injected}
 			svc := f.service(t, bus)
-			keys := newAuditKeys(t)
-			op.seed(t, f, svc, keys)
 
 			before := snapshotAuditState(t, f, svc, keys)
 			beforeEvents := f.countEventRows(t, op.eventType)
@@ -695,9 +700,11 @@ func TestTokenAuditAtomic_FallbackSentinelAndOutboxPreserved(t *testing.T) {
 		publishErr := errors.New("event store unavailable")
 		syncBus := infraevents.NewSyncEventBus()
 		syncBus.SubscribeAll(infraevents.NewAuditHandler(failingAuditStore{err: publishErr}).Handle)
-		svc := f.service(t, syncBus)
 		keys := newAuditKeys(t)
-		seedToken(t, svc, keys)
+		// CreateToken is audited too: seed it through the default recording
+		// wiring, then drive the fallback bus for the transfer under test.
+		seedToken(t, f.service(t, f.defaultBus()), keys)
+		svc := f.service(t, syncBus)
 
 		_, err := svc.Transfer(&token.TransferRequest{
 			TokenID: "TEST", From: keys.owner, To: keys.recipient, Amount: token.NewAmount(50), PrivateKey: keys.ownerPrivate,
@@ -720,9 +727,12 @@ func TestTokenAuditAtomic_FallbackSentinelAndOutboxPreserved(t *testing.T) {
 		publishErr := errors.New("event store unavailable")
 		syncBus := infraevents.NewSyncEventBus()
 		syncBus.SubscribeAll(infraevents.NewAuditHandlerWithOutbox(failingAuditStore{err: publishErr}, f.events).Handle)
-		svc := f.service(t, syncBus)
 		keys := newAuditKeys(t)
-		seedToken(t, svc, keys)
+		// Seed with the recording wiring, as above: the fallback assembly under
+		// test is the transfer's, not a create whose audit publish would be
+		// parked in the same outbox this test counts.
+		seedToken(t, f.service(t, f.defaultBus()), keys)
+		svc := f.service(t, syncBus)
 
 		_, err := svc.Transfer(&token.TransferRequest{
 			TokenID: "TEST", From: keys.owner, To: keys.recipient, Amount: token.NewAmount(50), PrivateKey: keys.ownerPrivate,
