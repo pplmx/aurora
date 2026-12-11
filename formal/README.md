@@ -1,21 +1,23 @@
 # TLA+ 形式化模型
 
-这里放阶段 4 与阶段 6 的核心不变量模型。模型是对 Go 实现的**抽象建模**，不是从
-代码自动抽取：每个动作都对应一个具体函数/事务边界，阶段 4 的映射见
+这里放阶段 4、阶段 6 与阶段 7 的核心不变量模型。模型是对 Go 实现的**抽象建模**，
+不是从代码自动抽取：每个动作都对应一个具体函数/事务边界，阶段 4 的映射见
 [docs/quality/phase4-formal.md](../docs/quality/phase4-formal.md)，I3/I14 的补充
-映射见 [docs/quality/phase6-formal.md](../docs/quality/phase6-formal.md)。
+映射见 [docs/quality/phase6-formal.md](../docs/quality/phase6-formal.md)，I18 审计
+outbox 的补充映射见 [docs/quality/phase7-formal.md](../docs/quality/phase7-formal.md)。
 
 ## 模型与不变量
 
-| 模型                | 对应实现                                                                                    | 检查的不变量                                                                                      |
-| ------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `tla/Token.tla`     | `internal/domain/token`、`infra/sqlite/token_*`                                             | 供应量 = Σ 余额；余额非负；类型边界                                                               |
-| `tla/Nonce.tla`     | `infra/events/replay.go`                                                                    | 每 (token, owner) 的 nonce 连续、唯一、不重号                                                     |
-| `tla/Voting.tla`    | `app/votingapp`、`infra/sqlite/voting*`、`session_vote_claims`                              | claims 与 ballots 一致；每 voter/session 一张票；tally 等于选票数；draft 无选票；End 后选票集冻结 |
-| `tla/Ledger.tla`    | `infra/blockchain/block.go`、`load.go`                                                      | 高度连续、prev/hash 链接、内存与持久化一致                                                        |
-| `tla/NFT.tla`       | `domain/nft/service.go`、`sqlite/nft.go`                                                    | 单一 owner；burn 后保留历史；操作计数                                                             |
-| `tla/Allowance.tla` | `domain/token/service_approve.go`、`service_transfer.go`、`infra/sqlite/token_approvals.go` | I3：0 <= allowance <= MaxInt64；approve 覆盖、增减饱和、transferFrom 条件扣减                     |
-| `tla/Integrity.tla` | `infra/blockchain/load.go`、`chain_verify.go`                                               | I14：加载链全部通过校验；摘要未重写的篡改行在 Load 时被拒绝                                       |
+| 模型                | 对应实现                                                                                            | 检查的不变量                                                                                                       |
+| ------------------- | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `tla/Token.tla`     | `internal/domain/token`、`infra/sqlite/token_*`                                                     | 供应量 = Σ 余额；余额非负；类型边界                                                                                |
+| `tla/Nonce.tla`     | `infra/events/replay.go`                                                                            | 每 (token, owner) 的 nonce 连续、唯一、不重号                                                                      |
+| `tla/Voting.tla`    | `app/votingapp`、`infra/sqlite/voting*`、`session_vote_claims`                                      | claims 与 ballots 一致；每 voter/session 一张票；tally 等于选票数；draft 无选票；End 后选票集冻结                  |
+| `tla/Ledger.tla`    | `infra/blockchain/block.go`、`load.go`                                                              | 高度连续、prev/hash 链接、内存与持久化一致                                                                         |
+| `tla/NFT.tla`       | `domain/nft/service.go`、`sqlite/nft.go`                                                            | 单一 owner；burn 后保留历史；操作计数                                                                              |
+| `tla/Allowance.tla` | `domain/token/service_approve.go`、`service_transfer.go`、`infra/sqlite/token_approvals.go`         | I3：0 <= allowance <= MaxInt64；approve 覆盖、增减饱和、transferFrom 条件扣减                                      |
+| `tla/Integrity.tla` | `infra/blockchain/load.go`、`chain_verify.go`                                                       | I14：加载链全部通过校验；摘要未重写的篡改行在 Load 时被拒绝                                                        |
+| `tla/Outbox.tla`    | `infra/events/handlers.go`、`outbox.go`、`event_store.go`；`domain/token/service_*.go` 的提交后发布 | I18：无幻影、无重复、入 outbox 后不静默丢失；捕获后最终可见（弱公平 + 最终投递成功）；两条捕获路径都失败时允许丢失 |
 
 ## 运行
 
@@ -27,26 +29,36 @@ curl -L -o /tmp/tla2tools.jar \
 TLA2TOOLS=/tmp/tla2tools.jar just formal
 ```
 
-`just formal` 依次运行七个 TLC 检查；每个配置在 `tla/*.cfg`。没有把
-`tla2tools.jar` 提交进仓库（2.2MB 二进制、带自己的发布周期）。
+`just formal` 依次运行八个 TLC 检查；每个配置在 `tla/*.cfg`。`Outbox.cfg` 除
+`INVARIANT Inv` 外还检查时序性质 `PROPERTY Live`。没有把 `tla2tools.jar`
+提交进仓库（2.2MB 二进制、带自己的发布周期）。
 
 ## 范围、假设与限制
 
 - **有界模型检查，不是全称证明。** TLC 穷举给定常量下的所有可达状态；常数
   取值见各 `.cfg`（账户 3、候选人 2、会话 2、区块 3、NFT 2、操作上限 4；
-  额度模型 3 个 actor、上限与金额各 2；完整性模型 2 种 payload、最多 3 行）。
+  额度模型 3 个 actor、上限与金额各 2；完整性模型 2 种 payload、最多 3 行；
+  outbox 模型 3 个事件/操作）。
 - **动作原子性。** 每个 TLA+ 动作对应实现里一个数据库事务/链写锁保护的区间；
   实现用 `BEGIN IMMEDIATE`、链写锁和行级条件 UPDATE 把并发收敛为可串行化，
   因此模型用交错而非细粒度指令级并发。
-- **未建模的部分**：进程崩溃/磁盘错误/审计 outbox 重试、HTTP/CLI 表示层、
-  Ed25519 签名验证（模型假设只有持钥者能触发动作）、SQLite 外键行为。
-  这些由阶段 1 的回归/属性测试覆盖，不能由本模型证明。
-- **新增模型的两个边界**：`Allowance.tla` 把缺行等价为 0，把 `MaxInt64` 抽象成
+- **未建模的部分**：进程崩溃/磁盘错误、审计 outbox 的 wall-clock 退避节奏
+  与进程重启、HTTP/CLI 表示层、Ed25519 签名验证（模型假设只有持钥者能触发
+  动作）、SQLite 外键行为。这些由阶段 1 的回归/属性测试覆盖，不能由本模型证明。
+- **Allowance/Integrity 的两个边界**：`Allowance.tla` 把缺行等价为 0，把 `MaxInt64` 抽象成
   cfg 里的 `MaxAllowance`，并要求 `MaxAmount <= MaxAllowance`；失败调用按事务
   回滚建模为状态不变。`Integrity.tla` 把摘要抽象成 `<<height, prev, data>>` 的
   单射编码，假设哈希无碰撞；不建模 SHA-256 工作量证明与重挖，也不建模磁盘/扫描
   错误。`VerifyIntegrity` 没有外部锚点，因此“重算摘要并重写一致尾部”的篡改
   不在检测范围内。
-- **反例验证**：对 Token/Voting/Ledger 以及本轮新增的 Allowance/Integrity 做过
-  “故意破坏”的对照运行，确认 TLC 会报 invariant violation（见阶段 4、6 报告的
-  “反例”一节）。
+- **反例验证**：对 Token/Voting/Ledger、Allowance/Integrity 以及 Outbox 做过
+  “故意破坏”的对照运行，确认 TLC 会报 invariant violation（见阶段 4、6、7
+  报告的“反例”一节）。
+- **Outbox 的边界**：`Outbox.tla` 只建模“操作提交后发布一条审计事件”的协议，
+  不建模真实事务/锁/多进程交错。`NoPhantom`、`NoDuplicate`、
+  `CapturedWhenEnqueued` 是安全不变量；`Live` 依赖每个待投递事件被反复尝试
+  （弱公平）且投递最终成功，永久失败的投递方会让事件一直留在 outbox。
+  直接 Save 与 outbox 入队都失败时审计事件可能丢失（上层拿到
+  `ErrAuditPublishFailed`，操作保持已提交），因此模型**不**声称无条件的
+  exactly-once。崩溃窗口、退避节奏与反例命令见
+  [docs/quality/phase7-formal.md](../docs/quality/phase7-formal.md)。
