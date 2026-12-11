@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"pgregory.net/rapid"
 
@@ -465,5 +466,57 @@ func TestConcurrentTokenCreatesHaveOneWinner(t *testing.T) {
 		if balance.Int64() != want {
 			t.Fatalf("owner %x balance = %d, want %d", owner.public[:2], balance.Int64(), want)
 		}
+	}
+}
+
+// TestConcurrentTokenTransfersDoNotSelfDeadlock is the B003/B004/B011 class
+// regression: many successful transfers over one token must all commit within
+// the busy timeout. An implementation that wrote the replay nonce a second
+// time inside the token transaction could self-deadlock on the second
+// connection and fail as a spurious busy/lock error.
+func TestConcurrentTokenTransfersDoNotSelfDeadlock(t *testing.T) {
+	h := newHarness(t)
+	owner := actorFromSeed([]byte("0123456789abcdef0123456789abcdef"))
+	recipient := actorFromSeed([]byte("abcdef0123456789abcdef0123456789"))
+	tokenID := token.TokenID("CONCURRENT")
+	if _, err := h.TokenService.CreateToken(&token.CreateTokenRequest{
+		Name: "Concurrent", Symbol: "CONCURRENT", TotalSupply: token.NewAmount(1000), Owner: owner.public,
+	}); err != nil {
+		t.Fatalf("create token: %v", err)
+	}
+
+	const transfers = 16
+	done := make(chan error, transfers)
+	for i := 0; i < transfers; i++ {
+		go func() {
+			_, err := h.TokenService.Transfer(&token.TransferRequest{
+				TokenID: tokenID, From: owner.public, To: recipient.public,
+				Amount: token.NewAmount(1), PrivateKey: owner.private,
+			})
+			done <- err
+		}()
+	}
+	deadline := time.After(10 * time.Second)
+	for i := 0; i < transfers; i++ {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("concurrent transfer %d: %v", i, err)
+			}
+		case <-deadline:
+			t.Fatal("concurrent transfers did not finish within 10s: possible lock self-deadlock")
+		}
+	}
+	ownerBalance, err := h.TokenService.GetBalance(tokenID, owner.public)
+	if err != nil {
+		t.Fatalf("owner balance: %v", err)
+	}
+	recipientBalance, err := h.TokenService.GetBalance(tokenID, recipient.public)
+	if err != nil {
+		t.Fatalf("recipient balance: %v", err)
+	}
+	if ownerBalance.Int64() != 1000-transfers || recipientBalance.Int64() != transfers {
+		t.Fatalf("balances = owner %d / recipient %d, want %d / %d",
+			ownerBalance.Int64(), recipientBalance.Int64(), 1000-transfers, transfers)
 	}
 }
