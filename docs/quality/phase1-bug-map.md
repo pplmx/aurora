@@ -15,9 +15,9 @@
 ## 1. 统计
 
 - 窗口内筛出 **60 条高风险历史 Bug**（高 55、中 5）；另有 57 条低优先候选未入表。
-- 状态分布：**属性测试 57 条**（阶段 1/7/8/9 的 41 + 阶段 10 的 9 + 阶段 11
-  的 7），**替代回归测试 0 条**，**豁免 3 条**（B003/B048/B099，均已补回归），
-  **间接回归 0 条**。60 条高风险 Bug 全部有属性或豁免+回归覆盖。
+- 状态分布：**属性测试 60 条**（阶段 1/7–10 的 50 + 阶段 11 的 7 + 阶段 12 的
+  3），**替代回归测试 0 条**，**豁免 0 条**，**间接回归 0 条**。60 条高风险
+  Bug 全部有直接属性测试 + 回归测试。
 - 覆盖的类别：并发/TOCTOU 7、金额/计数/溢出 7、权限/鉴权/SSRF 10、状态机/生命周期 8、
   幂等/重复提交 3、序列化/反序列化 4、排序/分页/缓存一致性 4、输入边界/校验 5、
   迁移/备份/数据完整性 9、其他 3。
@@ -31,7 +31,7 @@
 | ---- | ---------- | -------------------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | --------------- |
 | B001 | token      | 并发/TOCTOU          | token 交易回滚后审计事件已发布，链上留下幻影事件                | TestFailedTokenMutationsPublishNothing                                                                              | domain/token/service_test.go:TestTransfer_PublishFailureDoesNotRollbackCommittedTransfer；domain/token/service…      | 属性测试 + 回归 |
 | B002 | events     | 并发/TOCTOU          | 审计事件 nonce 用读-改-写分配，连接池并发领取会重号             | TestNonceClaimsAreUniqueAndMonotonic                                                                                | infra/events/replay_test.go:TestSQLiteReplayProtection_ClaimNextNonce_AtomicUnderConnectionPool；infra/events/…      | 属性测试 + 回归 |
-| B003 | token      | 并发/TOCTOU          | BEGIN IMMEDIATE 事务内重复 SaveNonce 造成自…                    | —                                                                                                                   | —                                                                                                                    | 豁免（已补测）  |
+| B003 | token      | 并发/TOCTOU          | BEGIN IMMEDIATE 事务内重复 SaveNonce 造成自…                    | TestConcurrentTokenMutationsNeverSelfDeadlock                                                                       | —                                                                                                                    | 属性测试 + 回归 |
 | B004 | sqlite     | 并发/TOCTOU          | 并发转账在 SQLite 上直接报 SQLITE_BUSY                          | TestConcurrentTokenTransfersNeverSurfaceSQLiteBusy                                                                  | infra/sqlite/token_tx_concurrency_test.go:TestTokenRepository_WithTransaction_ConcurrentNoSQLiteBusy                 | 属性测试 + 回归 |
 | B005 | token      | 并发/TOCTOU          | 重复 symbol 创建先查后写，两个并发创建都成功                    | TestConcurrentTokenCreatesHaveOneWinner                                                                             | infra/sqlite/token_tx_concurrency_test.go:TestTokenRepository_SaveToken_ConcurrentDuplicateCreate；infra/sqlit…      | 属性测试 + 回归 |
 | B008 | blockchain | 并发/TOCTOU          | 多进程区块高度预留非 DB 权威，追加覆盖已提交块                  | TestMultiProcessHeightReservationNeverOverwritesCommittedBlocks                                                     | infra/blockchain/multiprocess_test.go:TestChain_SecondProcessAppend_NoSilentReplace；infra/blockchain/multipro…      | 属性测试 + 回归 |
@@ -54,7 +54,7 @@
 | B039 | oracle     | 权限/鉴权/SSRF       | SSRF 策略仍漏私网/保留地址                                      | TestBlockedIPCoversPrivateAndTranslationRanges                                                                      | domain/oracle/service_test.go:TestAddSource_URLValidation；infra/http/fetcher_redirect_policy_test.go:TestChec…      | 属性测试 + 回归 |
 | B041 | oracle     | 权限/鉴权/SSRF       | IPv6 私网/保留段未全部阻断                                      | TestBlockedIPCoversPrivateAndTranslationRanges                                                                      | domain/oracle/service_test.go:TestAddSource_URLValidation；infra/http/fetcher_redirect_policy_test.go:TestChec…      | 属性测试 + 回归 |
 | B046 | oracle     | 状态机/生命周期      | oracle scheduler 抓取的数据未上链记录                           | TestSchedulerFetchRecordsEveryObservationOnChain                                                                    | api/oracle_scheduler_chain_test.go:TestOracleSchedulerFetch_HasOnChainRecorder                                       | 属性测试 + 回归 |
-| B048 | cli        | 状态机/生命周期      | lottery reset/db-info 关闭进程级区块链 DB 单…                   | —                                                                                                                   | —                                                                                                                    | 豁免（已补测）  |
+| B048 | cli        | 状态机/生命周期      | lottery reset/db-info 关闭进程级区块链 DB 单…                   | TestLotteryResetLifecycleKeepsChainHandleUsable                                                                     | —                                                                                                                    | 属性测试 + 回归 |
 | B050 | blockchain | 状态机/生命周期      | 链上审计块非事务，半写留下残块                                  | TestCastVoteKeepsLedgerAndBallotAtomicOnGeneratedFailures                                                           | app/votingapp/castvote_chain_atomicity_test.go:TestCastVoteRollbackLeavesNoOnChainBlock；app/lotteryapp/chain_…      | 属性测试 + 回归 |
 | B052 | ledger     | 状态机/生命周期      | append 依赖缺失时未 fail closed                                 | TestLedgerAppendFailsClosedOnGeneratedDependencyState / TestLedgerHeightAppendFailsClosedOnGeneratedDependencyState | ledger/append_test.go:TestAppendRecordWithHeight_PropagatesWriterFailureBeforeCallback；ledger/append_test.go:…      | 属性测试 + 回归 |
 | B053 | voting     | 状态机/生命周期      | ballot 事务内不复查会话状态，状态可中途变化                     | TestVotingLifecycleGate                                                                                             | app/votingapp/usecase_test.go:TestCastVoteUseCase_RevalidatesSessionInsideTransaction；app/votingapp/usecase_t…      | 属性测试 + 回归 |
@@ -83,7 +83,7 @@
 | B094 | backup     | 迁移/备份/数据完整性 | live WAL 库直接拷贝得到陈旧/不一致快照                          | TestCreateSnapshotIncludesEveryWALCommit                                                                            | infra/backup/wal_snapshot_regression_test.go:TestBackupService_Create_IncludesUncheckpointedWAL；infra/backup/…      | 属性测试 + 回归 |
 | B096 | backup     | 迁移/备份/数据完整性 | restore 接受别名 live DB 的备份；pre-restor…                    | TestRestoreUndoSnapshotIsWALComplete / TestRestoreRefusesGeneratedArchiveAliases                                    | infra/backup/restore_test.go:TestRestore_PreRestoreSnapshot_IsWALComplete；infra/backup/restore_test.go:TestRe…      | 属性测试 + 回归 |
 | B097 | backup     | 迁移/备份/数据完整性 | 备份元数据非原子写，restore 目标非原子替换                      | TestCreateKeepsThePreviousVerifiedSetOnGeneratedFailure / TestRestorePreparationFailureLeavesLiveSetIntact          | infra/backup/backup_test.go:TestBackupService_Create_MetadataWrittenAtomically；infra/backup/restore_test.go:T…      | 属性测试 + 回归 |
-| B099 | backup     | 迁移/备份/数据完整性 | 对 live writer 开库遇 SQLITE_BUSY 直接失败                      | —                                                                                                                   | —                                                                                                                    | 豁免（已补测）  |
+| B099 | backup     | 迁移/备份/数据完整性 | 对 live writer 开库遇 SQLITE_BUSY 直接失败                      | TestCreateToleratesGeneratedLiveWriterLoad                                                                          | —                                                                                                                    | 属性测试 + 回归 |
 | B100 | backup     | 迁移/备份/数据完整性 | 恢复的数据库副本权限过宽                                        | TestRestoreKeepsGeneratedDatabaseCopiesPrivate                                                                      | infra/backup/backup_permissions_unix_test.go:TestBackupService_RestoreKeepsDatabaseCopiesPrivate；infra/backup…      | 属性测试 + 回归 |
 | B103 | backup     | 迁移/备份/数据完整性 | 多库 restore 中途失败留下部分恢复                               | TestMultiDatabaseRestoreIsAllOrNothing                                                                              | infra/backup/restore_test.go:TestRestore_PostPromotionFailureRollsBackLiveDB；infra/backup/restore_test.go:Tes…      | 属性测试 + 回归 |
 | B110 | config     | 其他                 | cmd/api 不读 config/aurora.toml                                 | TestConfigPrecedenceEnvFileDefaults                                                                                 | config/config_test.go:TestLoad_EnvKeyStillWinsWithConfigFilePresent；config/config_test.go:TestLoad_MalformedC…      | 属性测试 + 回归 |
@@ -115,8 +115,12 @@
   阶段 11 又补生成属性 `TestCLITokenOperationsLandInHistory`（随机金额/收件人，
   history --json 精确匹配）；不再是缺口。
 
-**阶段 11 后：** 60 条高风险 Bug 中 57 条有属性 + 回归，3 条豁免均有独立回归；
-0 条仅回归。该表的“结构性缺口”仅剩产品/工装边界（桌面 UI 等），不再是 Bug 覆盖缺口。
+**阶段 12 后：** 60 条高风险 Bug **全部**有属性 + 回归，0 条豁免、0 条仅回归。
+§3.1 的三条“豁免”保留为历史记录；它们已由阶段 12 的生成属性覆盖
+（`TestConcurrentTokenMutationsNeverSelfDeadlock`、
+`TestLotteryResetLifecycleKeepsChainHandleUsable`、
+`TestCreateToleratesGeneratedLiveWriterLoad`），详见
+[phase12-properties.md](phase12-properties.md)。
 
 ## 4. 复现方式
 
