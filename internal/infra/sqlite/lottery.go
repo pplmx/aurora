@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/pplmx/aurora/internal/domain/lottery"
 	"github.com/pplmx/aurora/internal/utils"
@@ -198,7 +199,39 @@ func (r *LotteryRepository) Save(record *lottery.LotteryRecord) error {
 // pool-backed repository opens one transaction for the whole batch and rolls it
 // back on the first write error, so a caller can safely replay the document on
 // the per-record path when this returns an error.
+//
+// A pool-backed repository that built its search index writes chunks of at
+// least ftsBulkMinRecords records with the FTS maintenance triggers lifted for
+// the duration of the transaction: the index rows of replaced records are
+// cleared, the chunk is written with prepared statements, the index is filled
+// once for the chunk, and the triggers are recreated before the commit. The
+// committed rows match the per-record path byte for byte. Small chunks,
+// WithTx-scoped repositories and repositories without the index keep using the
+// per-record path, whose all-or-nothing contract every caller already relies
+// on.
 func (r *LotteryRepository) SaveBatch(records []*lottery.LotteryRecord) error {
+	if r.usesBulkFTSBatch(records) {
+		return r.saveLotteryBatchBulk(records)
+	}
+
+	return r.saveLotteryBatchPerRecord(records)
+}
+
+// usesBulkFTSBatch reports whether SaveBatch should lift the triggers for this
+// chunk instead of writing it row by row. The bulk path needs the repository's
+// own connection (a WithTx-scoped repository writes through the caller's
+// transaction and never opens DDL inside it), the search index, and enough
+// records for the fixed trigger DDL cost to pay off.
+func (r *LotteryRepository) usesBulkFTSBatch(records []*lottery.LotteryRecord) bool {
+	return r.exec == nil && r.ftsAvailable && len(records) >= ftsBulkMinRecords
+}
+
+// saveLotteryBatchPerRecord is the original batch path: every record goes
+// through saveLotteryRecord and the triggers maintain the index row by row. It
+// is used for WithTx-scoped repositories, repositories without the search
+// index, and chunks below ftsBulkMinRecords, where the fixed DDL cost of the
+// bulk path outweighs the trigger savings.
+func (r *LotteryRepository) saveLotteryBatchPerRecord(records []*lottery.LotteryRecord) error {
 	if r.exec != nil {
 		for _, record := range records {
 			if err := saveLotteryRecord(r.exec, record); err != nil {
@@ -221,45 +254,252 @@ func (r *LotteryRepository) SaveBatch(records []*lottery.LotteryRecord) error {
 	return tx.Commit()
 }
 
-func saveLotteryRecord(exec lotteryExec, record *lottery.LotteryRecord) error {
-	participantsJSON := arrayToJSON(record.Participants)
-	winnersJSON := arrayToJSON(record.Winners)
-	winnerAddressesJSON := arrayToJSON(record.WinnerAddresses)
+// saveLotteryBatchBulk writes one chunk with the FTS triggers lifted. The
+// commit publishes the rows and the restored trigger DDL together; a failure
+// rolls both back, so the caller sees the same all-or-nothing contract as the
+// per-record path.
+func (r *LotteryRepository) saveLotteryBatchBulk(records []*lottery.LotteryRecord) error {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	if err := bulkSaveLotteryRecords(tx, records); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
 
+const (
+	// ftsBulkMinRecords is the chunk size at which lifting the FTS maintenance
+	// triggers for one transaction costs less than letting them fire per row.
+	// The phase-10 prototype measured 16 as the conservative break-even point
+	// (8 records were already faster, 4 were flat, 1-2 were slower because of
+	// the fixed DDL cost). The import path chunks at 512 records, so only its
+	// last chunk can fall below this, and the per-record path keeps that case
+	// semantics identical.
+	ftsBulkMinRecords = 16
+
+	// ftsBulkDeleteIDsPerStatement bounds the ids in one DELETE ... IN (...) so
+	// a SaveBatch larger than the import chunk stays well below SQLite's
+	// host-parameter limit.
+	ftsBulkDeleteIDsPerStatement = 400
+)
+
+// The statements saveLotteryRecord issues. The bulk writer prepares the same
+// text, so both paths write byte-identical rows.
+const (
+	insertLotteryRecordSQL = `INSERT OR REPLACE INTO lottery_records
+		(id, block_height, seed, participants, winners, winner_addresses, vrf_proof, vrf_output, timestamp, verified)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+
+	deleteLotteryVRFKeySQL = `DELETE FROM lottery_vrf_keys WHERE record_id = ?`
+
+	upsertLotteryVRFKeySQL = `INSERT INTO lottery_vrf_keys (record_id, public_key)
+		VALUES (?, ?)
+		ON CONFLICT(record_id) DO UPDATE SET public_key = excluded.public_key`
+)
+
+// bulkSaveLotteryRecords writes one chunk in the caller's transaction while the
+// FTS maintenance triggers are dropped. Order matters:
+//
+//  1. Drop the three triggers, so the writes below do no per-row FTS work.
+//  2. Delete the index rows of every record the batch can replace. With the
+//     triggers gone, INSERT OR REPLACE's implicit DELETE no longer removes the
+//     old index row, so a replaced record would otherwise leak one FTS row per
+//     rewrite.
+//  3. Insert the records and their VRF keys with prepared statements, in slice
+//     order, exactly as saveLotteryRecord does.
+//  4. Delete the index rows that now share a rowid with a row written in step
+//  3. A rowid freed by an earlier DELETE is reused by the next insert, and
+//     the per-record write path can leave a stale index row at that rowid
+//     (REPLACE's implicit delete does not fire the delete trigger). The trigger
+//     path overwrites such a row; the backfill below would skip it and keep the
+//     old text, so the bulk path clears it first.
+//  5. Fill in the index for every base row that has no index row yet. With the
+//     triggers dropped, those are the rows just written (plus anything a
+//     previous failure left unindexed, which ensureSearchIndex would also
+//     repair).
+//  6. Recreate the triggers so the schema after the commit is the one the
+//     migration and ensureSearchIndex install.
+//
+// Every statement runs on tx, so a failure at any step rolls back the data and
+// the DDL together and leaves the caller's previous state intact.
+func bulkSaveLotteryRecords(tx *sql.Tx, records []*lottery.LotteryRecord) error {
+	createTriggers, backfill := lotteryFTSMaintenanceStatements()
+
+	for _, statement := range lotteryFTSTriggerDropStatements() {
+		if _, err := tx.Exec(statement); err != nil {
+			return fmt.Errorf("drop lottery search trigger: %w", err)
+		}
+	}
+	if err := deleteLotteryFTSRowsForRecords(tx, records); err != nil {
+		return fmt.Errorf("clear replaced lottery index rows: %w", err)
+	}
+	if err := insertLotteryRecordBatch(tx, records); err != nil {
+		return err
+	}
+	if err := deleteLotteryFTSRowsForRecords(tx, records); err != nil {
+		return fmt.Errorf("clear reused lottery index rowids: %w", err)
+	}
+	if _, err := tx.Exec(backfill); err != nil {
+		return fmt.Errorf("index lottery batch: %w", err)
+	}
+	for _, statement := range createTriggers {
+		if _, err := tx.Exec(statement); err != nil {
+			return fmt.Errorf("recreate lottery search trigger: %w", err)
+		}
+	}
+	return nil
+}
+
+// deleteLotteryFTSRowsForRecords removes the index rows currently attached to
+// the base rows with these ids. The bulk writer calls it twice: before the
+// inserts to remove the rows of records it is about to replace, and after them
+// to remove a stale row that sits at a reused rowid. A duplicate id inside the
+// chunk has at most one base row after the inserts, so the second call covers
+// it as well.
+func deleteLotteryFTSRowsForRecords(tx *sql.Tx, records []*lottery.LotteryRecord) error {
+	index := lotterySearch.index
+	for start := 0; start < len(records); start += ftsBulkDeleteIDsPerStatement {
+		end := start + ftsBulkDeleteIDsPerStatement
+		if end > len(records) {
+			end = len(records)
+		}
+		chunk := records[start:end]
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+		args := make([]any, len(chunk))
+		for i, record := range chunk {
+			args[i] = record.ID
+		}
+		query := fmt.Sprintf(`DELETE FROM %s WHERE rowid IN (
+			SELECT rowid FROM %s WHERE id IN (%s))`, index.name(), index.base, placeholders)
+		if _, err := tx.Exec(query, args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// insertLotteryRecordBatch writes the chunk's records and VRF keys with one
+// prepared statement per statement kind. The per-record loop keeps saveLottery-
+// Record's order, including the keyless DELETE branch, so a later record with
+// the same id overrides an earlier one exactly as it would on the per-row path.
+func insertLotteryRecordBatch(tx *sql.Tx, records []*lottery.LotteryRecord) error {
+	insertRecord, err := tx.Prepare(insertLotteryRecordSQL)
+	if err != nil {
+		return fmt.Errorf("prepare lottery record insert: %w", err)
+	}
+	defer func() { _ = insertRecord.Close() }()
+
+	upsertKey, err := tx.Prepare(upsertLotteryVRFKeySQL)
+	if err != nil {
+		return fmt.Errorf("prepare lottery vrf key upsert: %w", err)
+	}
+	defer func() { _ = upsertKey.Close() }()
+
+	deleteKey, err := tx.Prepare(deleteLotteryVRFKeySQL)
+	if err != nil {
+		return fmt.Errorf("prepare lottery vrf key delete: %w", err)
+	}
+	defer func() { _ = deleteKey.Close() }()
+
+	for _, record := range records {
+		if _, err := insertRecord.Exec(lotteryRecordInsertArgs(record)...); err != nil {
+			return err
+		}
+		if record.VRFPublicKey == "" {
+			if _, err := deleteKey.Exec(record.ID); err != nil {
+				return err
+			}
+			continue
+		}
+		if _, err := upsertKey.Exec(record.ID, record.VRFPublicKey); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// lotteryFTSTriggerDropStatements names the three triggers the bulk path lifts.
+func lotteryFTSTriggerDropStatements() []string {
+	name := lotterySearch.index.name()
+	return []string{
+		"DROP TRIGGER IF EXISTS " + name + "_ai",
+		"DROP TRIGGER IF EXISTS " + name + "_ad",
+		"DROP TRIGGER IF EXISTS " + name + "_au",
+	}
+}
+
+// lotteryFTSMaintenanceStatements builds the three CREATE TRIGGER statements
+// and the missing-row index statement with the same text ensureFTSTable
+// (search.go) installs. That helper takes a *sql.DB and cannot run inside the
+// bulk transaction, so the text is reproduced here; the bulk tests compare the
+// committed sqlite_master rows and the search results against a bootstrapped
+// database, so a drift between the two copies fails loudly.
+func lotteryFTSMaintenanceStatements() (createTriggers []string, backfill string) {
+	index := lotterySearch.index
+	columns := strings.Join(index.columns, ", ")
+	newValues := make([]string, len(index.columns))
+	selectValues := make([]string, len(index.columns))
+	for i, column := range index.columns {
+		newValues[i] = "lower(new." + column + ")"
+		selectValues[i] = "lower(" + column + ")"
+	}
+	createTriggers = []string{
+		fmt.Sprintf(`CREATE TRIGGER IF NOT EXISTS %s_ai AFTER INSERT ON %s BEGIN
+			INSERT INTO %s (rowid, %s)
+			VALUES (new.rowid, %s);
+		END`, index.name(), index.base, index.name(), columns, strings.Join(newValues, ", ")),
+		fmt.Sprintf(`CREATE TRIGGER IF NOT EXISTS %s_ad AFTER DELETE ON %s BEGIN
+			DELETE FROM %s WHERE rowid = old.rowid;
+		END`, index.name(), index.base, index.name()),
+		fmt.Sprintf(`CREATE TRIGGER IF NOT EXISTS %s_au AFTER UPDATE ON %s BEGIN
+			DELETE FROM %s WHERE rowid = old.rowid;
+			INSERT INTO %s (rowid, %s)
+			VALUES (new.rowid, %s);
+		END`, index.name(), index.base, index.name(), index.name(), columns, strings.Join(newValues, ", ")),
+	}
+	backfill = fmt.Sprintf(`INSERT INTO %s (rowid, %s)
+			SELECT rowid, %s FROM %s
+			WHERE rowid NOT IN (SELECT rowid FROM %s)`, index.name(), columns,
+		strings.Join(selectValues, ", "), index.base, index.name())
+	return createTriggers, backfill
+}
+
+// lotteryRecordInsertArgs encodes one record in insertLotteryRecordSQL's column
+// order. Save and the bulk writer share it, so both paths persist identical
+// bytes (including the JSON array encoding and the Verified bit).
+func lotteryRecordInsertArgs(record *lottery.LotteryRecord) []any {
 	verified := 0
 	if record.Verified {
 		verified = 1
 	}
-
-	_, err := exec.Exec(`
-		INSERT OR REPLACE INTO lottery_records
-		(id, block_height, seed, participants, winners, winner_addresses, vrf_proof, vrf_output, timestamp, verified)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`,
+	return []any{
 		record.ID,
 		record.BlockHeight,
 		record.Seed,
-		participantsJSON,
-		winnersJSON,
-		winnerAddressesJSON,
+		arrayToJSON(record.Participants),
+		arrayToJSON(record.Winners),
+		arrayToJSON(record.WinnerAddresses),
 		record.VRFProof,
 		record.VRFOutput,
 		record.Timestamp,
 		verified,
-	)
+	}
+}
+
+func saveLotteryRecord(exec lotteryExec, record *lottery.LotteryRecord) error {
+	_, err := exec.Exec(insertLotteryRecordSQL, lotteryRecordInsertArgs(record)...)
 	if err != nil {
 		return err
 	}
 
 	if record.VRFPublicKey == "" {
-		_, err = exec.Exec(`DELETE FROM lottery_vrf_keys WHERE record_id = ?`, record.ID)
+		_, err = exec.Exec(deleteLotteryVRFKeySQL, record.ID)
 		return err
 	}
-	_, err = exec.Exec(`
-		INSERT INTO lottery_vrf_keys (record_id, public_key)
-		VALUES (?, ?)
-		ON CONFLICT(record_id) DO UPDATE SET public_key = excluded.public_key
-	`, record.ID, record.VRFPublicKey)
+	_, err = exec.Exec(upsertLotteryVRFKeySQL, record.ID, record.VRFPublicKey)
 	return err
 }
 
