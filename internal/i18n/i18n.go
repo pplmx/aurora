@@ -11,7 +11,6 @@ package i18n
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"unicode"
@@ -31,7 +30,7 @@ import (
 // across goroutines.
 //
 // The mutex is RWMutex because reads (T/TFormat) far outnumber
-// writes (Init/SetLocale/LoadLocaleFile).
+// writes (Init/SetLocale).
 type Translator struct {
 	mu       sync.RWMutex
 	locale   string
@@ -84,9 +83,9 @@ func (tr *Translator) loadMessages() {
 	tr.loadFromConfig()
 }
 
-// cloneMessages gives the translator its own map: LoadLocaleFile mutates the
-// selected locale, and writing through to the package-level catalog would leak
-// one process's overrides into every later Translator.
+// cloneMessages gives the translator its own map: a later SetLocale must not
+// write through to the package-level catalog, or one process's overrides would
+// leak into every later Translator.
 func cloneMessages(src map[string]string) map[string]string {
 	out := make(map[string]string, len(src))
 	for key, value := range src {
@@ -265,16 +264,6 @@ func isWide(r rune) bool {
 	return false
 }
 
-func (tr *Translator) AvailableLocales() []string {
-	tr.mu.RLock()
-	defer tr.mu.RUnlock()
-	locales := make([]string, 0, len(tr.messages))
-	for k := range tr.messages {
-		locales = append(locales, k)
-	}
-	return locales
-}
-
 // EnvironmentLocale returns the locale selected by the process environment
 // and whether any locale variable was set. LC_ALL wins, then LANGUAGE, then
 // LC_MESSAGES, then LANG. LANGUAGE is a colon-separated preference list; the
@@ -448,36 +437,4 @@ func configFileArg(args []string) string {
 		}
 	}
 	return path
-}
-
-func LoadLocaleFile(path string) error {
-	ext := filepath.Ext(path)
-	locale := strings.TrimPrefix(ext, ".")
-
-	viper.SetConfigType(ext[1:])
-	viper.SetConfigFile(path)
-
-	if err := viper.ReadInConfig(); err != nil {
-		return err
-	}
-
-	trans := GetTranslator()
-
-	// Snapshot all settings under viper's own lock (viper is
-	// goroutine-safe for reads but we still want a consistent
-	// snapshot), then take the translator's write lock to install
-	// the new keys.
-	settings := viper.AllSettings()
-
-	trans.mu.Lock()
-	defer trans.mu.Unlock()
-	if trans.messages[locale] == nil {
-		trans.messages[locale] = make(map[string]string)
-	}
-	for key, value := range settings {
-		if str, ok := value.(string); ok {
-			trans.messages[locale][key] = str
-		}
-	}
-	return nil
 }

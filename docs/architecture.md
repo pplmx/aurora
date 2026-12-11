@@ -135,7 +135,7 @@ container、metrics、scheduler 和 handler 集，构造失败不再散落在 `N
 
 **已做**：表移到 `desktop/internal/nativeui/messages_zh.go`，`tr`/`Translate`
 在中文 locale 下优先查桌面表，未知 key 回退核心目录再回退英文。核心 i18n
-只保留 CLI/服务层文案，并用 `cloneMessages` 隔离 `LoadLocaleFile` 的写入。
+只保留 CLI/服务层文案，并用 `cloneMessages` 让每个 Translator 拥有独立的表。
 
 **已做**：中文现在有简体与繁体两张表。核心与桌面各自维护 `messages_zh.go`，
 繁体表 `messages_zh_hant.go` 由 `tools/genzhhant` 从简体表生成（OpenCC s2t

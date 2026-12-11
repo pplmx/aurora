@@ -152,26 +152,6 @@ func TestTranslator_SetLocale(t *testing.T) {
 	}
 }
 
-func TestTranslator_AvailableLocales(t *testing.T) {
-	tr := Init("en")
-
-	locales := tr.AvailableLocales()
-
-	if len(locales) == 0 {
-		t.Error("AvailableLocales should not be empty")
-	}
-	found := false
-	for _, l := range locales {
-		if l == "en" {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Error("'en' should be in available locales")
-	}
-}
-
 func TestGetTranslator(t *testing.T) {
 	tr := GetTranslator()
 
@@ -365,7 +345,7 @@ func TestTranslator_Concurrent_NoRace(t *testing.T) {
 			for j := 0; j < iters; j++ {
 				_ = tr.T("app.name")
 				_ = tr.GetLocale()
-				_ = tr.AvailableLocales()
+				_ = tr.T("app.name")
 			}
 			done <- struct{}{}
 		}()
@@ -438,28 +418,6 @@ func TestDetectLocale_ChineseEnv(t *testing.T) {
 	clearLocaleEnv(t)
 	t.Setenv("LANG", "zh_CN.UTF-8")
 	require.Equal(t, "zh", DetectLocale())
-}
-
-// TestLoadLocaleFile_LoadsKeys covers the happy path of LoadLocaleFile: keys
-// from a locale config file land in a per-locale message table and are
-// reachable via T once the locale is selected.
-func TestLoadLocaleFile_LoadsKeys(t *testing.T) {
-	dir := t.TempDir()
-	p := filepath.Join(dir, "zh.toml")
-	require.NoError(t, os.WriteFile(p, []byte("greeting = \"hello locale\"\n"), 0644))
-
-	tr := Init("en")
-	require.NoError(t, LoadLocaleFile(p))
-	tr.SetLocale("toml")
-	require.Equal(t, "hello locale", tr.T("greeting"))
-}
-
-// TestLoadLocaleFile_MissingFile covers the error path: an unreadable/missing
-// locale file surfaces the viper error.
-func TestLoadLocaleFile_MissingFile(t *testing.T) {
-	Init("en")
-	err := LoadLocaleFile(filepath.Join(t.TempDir(), "nope.toml"))
-	require.Error(t, err)
 }
 
 // TestLazyDefaultFollowsLocale pins the TASK-128/ISS-123 fix: the lazy
