@@ -32,27 +32,27 @@
   seed、完整生成值和复现命令。生成值刻意让字段可区分（不同密钥、金额、路径拼写、
   优先级层次），参数互换会使断言失败。
 - **真实路径优先：**
-  - B116 走真实组合根 `container.Open()`（真实 SQLite 仓储）；
-  - B110 走真实 `Load()`/`LoadFile()` 与真实 TOML 文件；
-  - B031/B092 走真实 `BackupService`、真实 SQLite 文件与 `os.SameFile`；
-  - B001/B063 使用包内既有的 `mockRepository`/`mockTxManager`，**并在测试中定义
-    一个可计数、可注入故障的事件总线**。事件总线是发布边界本身；要验证「提交后
-    发布失败」与「事务回滚后不发布」必须控制这个端口，生产 outbox 的持久化语义由
-    `Outbox.tla`（阶段 7）与 `internal/infra/events` 的测试覆盖，不在本属性范围。
+    - B116 走真实组合根 `container.Open()`（真实 SQLite 仓储）；
+    - B110 走真实 `Load()`/`LoadFile()` 与真实 TOML 文件；
+    - B031/B092 走真实 `BackupService`、真实 SQLite 文件与 `os.SameFile`；
+    - B001/B063 使用包内既有的 `mockRepository`/`mockTxManager`，**并在测试中定义
+      一个可计数、可注入故障的事件总线**。事件总线是发布边界本身；要验证「提交后
+      发布失败」与「事务回滚后不发布」必须控制这个端口，生产 outbox 的持久化语义由
+      `Outbox.tla`（阶段 7）与 `internal/infra/events` 的测试覆盖，不在本属性范围。
 - **只新增文件：** 未修改 `properties/` 既有测试、各包既有测试或生产代码；未触碰
   `internal/app/lotteryapp/`、`internal/infra/sqlite/lottery.go`、`bench/`、
   `formal/`、`justfile` 与共享文档。
 
 ## 3. 新增 Bug → 属性测试映射
 
-| Bug  | 缺陷摘要                                       | 属性测试（文件:测试名）                                                                                        | 生成输入                                                                                                | 断言的不变量                                                                                                                                                                                                                                            |
-| ---- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| B001 | 审计事件在事务内发布，回滚后留下幻影事件       | `internal/domain/token/audit_publish_property_test.go:TestFailedTokenMutationsPublishNothing`                  | 随机 Ed25519 密钥、供应量、金额、allowance；Mint/Transfer/TransferFrom/Burn 各跑「提交」与「事务内失败」 | 提交运行恰好发布 1 个事件且状态改变；事务内失败（供应溢出、余额为 0、allowance 为 0）发布 0 个事件且全部可观察量回到操作前。失败场景是真实业务拒绝，不是测试钩子。                                                                                      |
-| B063 | 已提交操作因审计发布失败被报告为失败，诱导重试 | `internal/domain/token/audit_publish_property_test.go:TestAuditPublishFailureKeepsExactlyOneCommittedMutation`  | 同一组随机密钥/金额/allowance 下 7 个发布点：Mint/Transfer/TransferFrom/Burn/Approve/Increase/Decrease    | 发布失败运行的可观察状态与健康总线运行**逐字段相同**（只落账一次，未回滚、未重复）；`errors.Is(err, ErrAuditPublishFailed)` 成立，调用方能识别「已提交、勿重试」；失败总线记录 0 个事件。                                                              |
-| B116 | token 读路径把不存在的 token 当成零余额/空历史 | `properties/token_read_fail_closed_property_test.go:TestUnknownTokenReadsFailClosed`                           | 真实 SQLite 组合根；随机 owner key、随机供应量、1–4 个随机不存在的 token id、随机探针 key                | 未知 token 的 `GetTokenInfo`/`GetBalance`/`GetAllowance`/`GetTransferHistory`（按 owner 与全 token 两条）一律 `ErrTokenNotFound`；已知 token + 未知但合法的 32 字节账户仍返回 0/空历史，区分「未知 token」与「已知 token、空账户」。                     |
-| B110 | `cmd/api` 不读 `config/aurora.toml`，静默跑默认值 | `internal/config/config_precedence_property_test.go:TestConfigPrecedenceEnvFileDefaults`                        | 随机 TOML 值、随机「该键是否出现」、随机 env 覆盖、`Load()` 与 `LoadFile()` 两种入口、`$HOME` 发现路径 | `server.host`/`server.port`/`api.key` 满足 env > file > default；`log.level`/`log.path`/`db.path` 满足 file > default；显式文件入口与发现入口对同一文件给出同一结果。                                                                                    |
-| B031 | 备份元数据中的 database 名可路径穿越           | `internal/infra/backup/archive_name_property_test.go:TestArchiveDatabaseNameNeverEscapesTheArchive`            | 随机 `../`/`..\` 深度、`sub/`、`/abs/`、嵌套、`.`/`..`/空名；归档外放置一个校验和一致的合法 victim DB   | `Verify` 与 `Restore` 都拒绝非纯文件名的 database 名；同一构造下随机良性文件名必须被接受（防止「一律拒绝」蒙混）。修复前 `Verify` 会 stat/hash/open 归档外的 victim 文件并接受归档。                                                                   |
-| B092 | 备份目标就是 live DB（或其别名）时 O_TRUNC 清库 | `internal/infra/backup/self_overwrite_property_test.go:TestCreateRefusesEveryAliasOfTheLiveDatabase`           | 7 种指向同一 live 文件的拼写：原路径、`./`、`sub/..`、文件符号链接、目录符号链接、硬链接、相对路径      | 输出目录包含 live DB 时 `Create` 必须拒绝并报 `into itself`，live 数据库标记行保持存在；同一 source 指向独立输出目录时必须成功、可 `Verify`、备份内标记行存在且 live 库不受影响。                                                                        |
+| Bug  | 缺陷摘要                                          | 属性测试（文件:测试名）                                                                                        | 生成输入                                                                                                 | 断言的不变量                                                                                                                                                                                                                         |
+| ---- | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| B001 | 审计事件在事务内发布，回滚后留下幻影事件          | `internal/domain/token/audit_publish_property_test.go:TestFailedTokenMutationsPublishNothing`                  | 随机 Ed25519 密钥、供应量、金额、allowance；Mint/Transfer/TransferFrom/Burn 各跑「提交」与「事务内失败」 | 提交运行恰好发布 1 个事件且状态改变；事务内失败（供应溢出、余额为 0、allowance 为 0）发布 0 个事件且全部可观察量回到操作前。失败场景是真实业务拒绝，不是测试钩子。                                                                   |
+| B063 | 已提交操作因审计发布失败被报告为失败，诱导重试    | `internal/domain/token/audit_publish_property_test.go:TestAuditPublishFailureKeepsExactlyOneCommittedMutation` | 同一组随机密钥/金额/allowance 下 7 个发布点：Mint/Transfer/TransferFrom/Burn/Approve/Increase/Decrease   | 发布失败运行的可观察状态与健康总线运行**逐字段相同**（只落账一次，未回滚、未重复）；`errors.Is(err, ErrAuditPublishFailed)` 成立，调用方能识别「已提交、勿重试」；失败总线记录 0 个事件。                                            |
+| B116 | token 读路径把不存在的 token 当成零余额/空历史    | `properties/token_read_fail_closed_property_test.go:TestUnknownTokenReadsFailClosed`                           | 真实 SQLite 组合根；随机 owner key、随机供应量、1–4 个随机不存在的 token id、随机探针 key                | 未知 token 的 `GetTokenInfo`/`GetBalance`/`GetAllowance`/`GetTransferHistory`（按 owner 与全 token 两条）一律 `ErrTokenNotFound`；已知 token + 未知但合法的 32 字节账户仍返回 0/空历史，区分「未知 token」与「已知 token、空账户」。 |
+| B110 | `cmd/api` 不读 `config/aurora.toml`，静默跑默认值 | `internal/config/config_precedence_property_test.go:TestConfigPrecedenceEnvFileDefaults`                       | 随机 TOML 值、随机「该键是否出现」、随机 env 覆盖、`Load()` 与 `LoadFile()` 两种入口、`$HOME` 发现路径   | `server.host`/`server.port`/`api.key` 满足 env > file > default；`log.level`/`log.path`/`db.path` 满足 file > default；显式文件入口与发现入口对同一文件给出同一结果。                                                                |
+| B031 | 备份元数据中的 database 名可路径穿越              | `internal/infra/backup/archive_name_property_test.go:TestArchiveDatabaseNameNeverEscapesTheArchive`            | 随机 `../`/`..\` 深度、`sub/`、`/abs/`、嵌套、`.`/`..`/空名；归档外放置一个校验和一致的合法 victim DB    | `Verify` 与 `Restore` 都拒绝非纯文件名的 database 名；同一构造下随机良性文件名必须被接受（防止「一律拒绝」蒙混）。修复前 `Verify` 会 stat/hash/open 归档外的 victim 文件并接受归档。                                                 |
+| B092 | 备份目标就是 live DB（或其别名）时 O_TRUNC 清库   | `internal/infra/backup/self_overwrite_property_test.go:TestCreateRefusesEveryAliasOfTheLiveDatabase`           | 7 种指向同一 live 文件的拼写：原路径、`./`、`sub/..`、文件符号链接、目录符号链接、硬链接、相对路径       | 输出目录包含 live DB 时 `Create` 必须拒绝并报 `into itself`，live 数据库标记行保持存在；同一 source 指向独立输出目录时必须成功、可 `Verify`、备份内标记行存在且 live 库不受影响。                                                    |
 
 合计：**6 个 bug ID / 6 个属性测试 / 5 个新文件**。
 
@@ -60,10 +60,10 @@
 
 ### 4.1 证据
 
-| 编号 | phase1-bug-map 症状                    | 已存在的属性测试                                                                     | 缺陷来源（测试注释中的 issue） | 原回归测试（仍保留）                                                                                       |
-| ---- | -------------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------ | ---------------------------------------------------------------------------------------------------------- |
-| B073 | transfer history 未按 owner 过滤，分页计数错 | `properties/token_history_paging_property_test.go:TestTransferHistoryPagesPartitionTheStream`  | TASK-093 / ISS-086             | `infra/sqlite/token_multi_owner_paging_regression_test.go:TestGetTransferEventsByOwner_MultiOwnerPagination` |
-| B077 | token history 分页跨过不可读行导致漏页/重页   | `properties/token_history_paging_property_test.go:TestTransferHistoryPagingIgnoresUnreadableAuditRows` | TASK-074 / ISS-066             | `infra/sqlite/token_event_reader_test.go:TestGetTransferEventsByOwner_MalformedEventDoesNotShortenPage`      |
+| 编号 | phase1-bug-map 症状                          | 已存在的属性测试                                                                                       | 缺陷来源（测试注释中的 issue） | 原回归测试（仍保留）                                                                                         |
+| ---- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| B073 | transfer history 未按 owner 过滤，分页计数错 | `properties/token_history_paging_property_test.go:TestTransferHistoryPagesPartitionTheStream`          | TASK-093 / ISS-086             | `infra/sqlite/token_multi_owner_paging_regression_test.go:TestGetTransferEventsByOwner_MultiOwnerPagination` |
+| B077 | token history 分页跨过不可读行导致漏页/重页  | `properties/token_history_paging_property_test.go:TestTransferHistoryPagingIgnoresUnreadableAuditRows` | TASK-074 / ISS-066             | `infra/sqlite/token_event_reader_test.go:TestGetTransferEventsByOwner_MalformedEventDoesNotShortenPage`      |
 
 两个测试由提交 `5d16c612`（2026-12-11 15:19，“test(properties): pin
 transfer-history paging to the readable stream”）引入，早于阶段 7 基线
@@ -123,14 +123,14 @@ ok github.com/pplmx/aurora/properties 1.300s
 
 ### 5.2 模拟结果
 
-| Bug  | 模拟的修复前行为                                                              | 观察到的失败（退出码 1）                                                                                                                       |
-| ---- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| B001 | 把 Mint/Transfer/TransferFrom/Burn 的 publish 移回事务内（`SetBlockHeight` 之后） | `audit_publish_property_test.go:220: mint: rolled-back run published 1 phantom event(s), want 0`                                                |
-| B063 | 7 个发布点改回 `return nil, err`，去掉 `errdetail.Wrap(ErrAuditPublishFailed, …)` | `audit_publish_property_test.go:360: mint: error after a post-commit publish outage = event store unavailable, want ErrAuditPublishFailed`       |
-| B116 | 删除 `GetBalance`/`GetAllowance`/`GetTransferHistory` 的 `requireToken` 存在性守卫 | `token_read_fail_closed_property_test.go:107: GetBalance("Z") = <nil>, want ErrTokenNotFound`                                                  |
-| B110 | 令 `loadConfigFileIfPresent` 直接返回 nil（从不读取配置文件）                   | `config_precedence_property_test.go:184: log.level = "info", want "a" (file=true)`                                                              |
-| B031 | 令 `validateDatabaseName` 直接返回 nil（不校验数据库名）                        | `archive_name_property_test.go:149: Verify accepted hostile database name "sub/victim-a"`                                                       |
-| B092 | 删除 `create.go` 中的 `os.SameFile` 自覆盖守卫                                  | `self_overwrite_property_test.go:136: Create into the live database's directory via alias variant 1 ("…/data/./aurora.db") succeeded, want refusal` |
+| Bug  | 模拟的修复前行为                                                                   | 观察到的失败（退出码 1）                                                                                                                            |
+| ---- | ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| B001 | 把 Mint/Transfer/TransferFrom/Burn 的 publish 移回事务内（`SetBlockHeight` 之后）  | `audit_publish_property_test.go:220: mint: rolled-back run published 1 phantom event(s), want 0`                                                    |
+| B063 | 7 个发布点改回 `return nil, err`，去掉 `errdetail.Wrap(ErrAuditPublishFailed, …)`  | `audit_publish_property_test.go:360: mint: error after a post-commit publish outage = event store unavailable, want ErrAuditPublishFailed`          |
+| B116 | 删除 `GetBalance`/`GetAllowance`/`GetTransferHistory` 的 `requireToken` 存在性守卫 | `token_read_fail_closed_property_test.go:107: GetBalance("Z") = <nil>, want ErrTokenNotFound`                                                       |
+| B110 | 令 `loadConfigFileIfPresent` 直接返回 nil（从不读取配置文件）                      | `config_precedence_property_test.go:184: log.level = "info", want "a" (file=true)`                                                                  |
+| B031 | 令 `validateDatabaseName` 直接返回 nil（不校验数据库名）                           | `archive_name_property_test.go:149: Verify accepted hostile database name "sub/victim-a"`                                                           |
+| B092 | 删除 `create.go` 中的 `os.SameFile` 自覆盖守卫                                     | `self_overwrite_property_test.go:136: Create into the live database's directory via alias variant 1 ("…/data/./aurora.db") succeeded, want refusal` |
 
 完整输出保存在 `/tmp/phase8-prefix-evidence.txt`（本地证据，不入库）。结论：6 个
 属性在对应旧实现上均按预期失败、在当前 `HEAD` 实现上均通过，具备区分修复前后的
@@ -220,16 +220,16 @@ CGO_ENABLED=1 go test -race -count=1 ./properties/ \
 表示层装配或一次性构造场景，单进程、单次组合根内的生成属性无法稳定重建，强行属性
 化会变成对脆弱时序或对映射表本身的重复。
 
-| 分组                   | 条目                                    | 仍为回归的原因                                                                                                                                                                                         |
-| ---------------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 多进程 / 连接池时序    | B004、B008                              | 需要第二个进程或真实 SQLite busy 竞争；单进程属性无法重建。已有 `token_tx_concurrency_test.go`、`multiprocess_test.go` 覆盖。                                                                          |
-| HTTP 状态码映射        | B016、B021、B023                        | 均为单一 sentinel → 状态码/错误码的映射，`TestClassifyError_*` 与 smoke 测试已逐条锁定；生成属性只会重复映射表（与阶段 7 的判断一致）。                                                               |
-| 中间件 / 装配语义      | B024、B027、B030                        | CORS、转发头、API key 订阅依赖完整路由与中间件装配；既有 middleware/config 回归直接覆盖装配结果。                                                                                                      |
-| 网络拨号 / SSRF 时序   | B025、B034                              | 需要可控 DNS 解析/拨号器或 fetch 时重验的时序；B037/B039/B041 已由属性覆盖 IP 段，B025/B034 由 fetcher_dial_guard 与 usecase 回归覆盖。                                                                |
-| 文件权限 / 进程级副作用 | B036、B100                              | 权限断言是「具体 mode 等于 0700/0600」的直接检查；B100 的现有 Unix 测试已覆盖新建与遗留 staging 目录两种情形，`syscall.Umask` 是进程级全局状态，生成属性对同一不变量增量有限。                          |
-| 链 / 账本故障原子性    | B050、B052、B056、B064、B094、B096、B097、B103 | 需要链回滚、故障注入、WAL 写者、校验后字节替换、崩溃点或多库中途失败等一次性构造；既有回归测试已在相应包直接观察这些边界。B096/B100 与本轮 B031/B092 相邻，但修复点不同（restore 绑定/权限），本轮未动。 |
-| 表示层参数钳制         | B076                                    | 无界 list 的修复是 handler 分页上限，属于表示层参数钳制；现有 handler 分页测试已覆盖边界。                                                                                                            |
-| 调用顺序 / 接线断言    | B046、B067、B111                        | B067 是 lotteryapp 的序列化调用顺序（本轮明确避开该包）；B046/B111 是「是否接线/是否记录」的装配断言，生成输入不改变判断。                                                                             |
+| 分组                    | 条目                                           | 仍为回归的原因                                                                                                                                                                                           |
+| ----------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 多进程 / 连接池时序     | B004、B008                                     | 需要第二个进程或真实 SQLite busy 竞争；单进程属性无法重建。已有 `token_tx_concurrency_test.go`、`multiprocess_test.go` 覆盖。                                                                            |
+| HTTP 状态码映射         | B016、B021、B023                               | 均为单一 sentinel → 状态码/错误码的映射，`TestClassifyError_*` 与 smoke 测试已逐条锁定；生成属性只会重复映射表（与阶段 7 的判断一致）。                                                                  |
+| 中间件 / 装配语义       | B024、B027、B030                               | CORS、转发头、API key 订阅依赖完整路由与中间件装配；既有 middleware/config 回归直接覆盖装配结果。                                                                                                        |
+| 网络拨号 / SSRF 时序    | B025、B034                                     | 需要可控 DNS 解析/拨号器或 fetch 时重验的时序；B037/B039/B041 已由属性覆盖 IP 段，B025/B034 由 fetcher_dial_guard 与 usecase 回归覆盖。                                                                  |
+| 文件权限 / 进程级副作用 | B036、B100                                     | 权限断言是「具体 mode 等于 0700/0600」的直接检查；B100 的现有 Unix 测试已覆盖新建与遗留 staging 目录两种情形，`syscall.Umask` 是进程级全局状态，生成属性对同一不变量增量有限。                           |
+| 链 / 账本故障原子性     | B050、B052、B056、B064、B094、B096、B097、B103 | 需要链回滚、故障注入、WAL 写者、校验后字节替换、崩溃点或多库中途失败等一次性构造；既有回归测试已在相应包直接观察这些边界。B096/B100 与本轮 B031/B092 相邻，但修复点不同（restore 绑定/权限），本轮未动。 |
+| 表示层参数钳制          | B076                                           | 无界 list 的修复是 handler 分页上限，属于表示层参数钳制；现有 handler 分页测试已覆盖边界。                                                                                                               |
+| 调用顺序 / 接线断言     | B046、B067、B111                               | B067 是 lotteryapp 的序列化调用顺序（本轮明确避开该包）；B046/B111 是「是否接线/是否记录」的装配断言，生成输入不改变判断。                                                                               |
 
 另外，B003、B048、B099 在阶段 1 即为「豁免（已补测）」，不在本轮范围。
 

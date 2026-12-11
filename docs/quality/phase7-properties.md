@@ -18,6 +18,14 @@
    这证明测试能区分修复前后，而不是对当前实现无判别力。
 4. 本次未覆盖的相邻条目仍为「替代回归」，原因见第 4 节；没有删除或弱化任何既有
    回归测试。
+5. **阶段 8 更新：** B001/B031/B063/B092/B110/B116 已由
+   [phase8-properties.md](phase8-properties.md) 属性化；下表未覆盖清单以阶段 8 为准。
+6. **阶段 8 复核更正：** B073/B077 早已由阶段 1 的
+   `properties/token_history_paging_property_test.go` 两个属性覆盖
+   （`TestTransferHistoryPagesPartitionTheStream` /
+   `TestTransferHistoryPagingIgnoresUnreadableAuditRows`）；本文件第 4 节曾把
+   它们列为未转换，属于漏检，已移除该行并以
+   [phase8-properties.md](phase8-properties.md) 为准。
 
 ## 2. 方法与范围
 
@@ -65,11 +73,9 @@
 | B016/B021/B023 | 均为「单一 sentinel → HTTP 状态码/错误码」的映射关系，已由 `TestClassifyError_*` 表驱动测试逐条锁定；生成属性只会重复该映射表，识别力增量很小。 |
 | B030/B027/B024 | 需要 HTTP 中间件、转发头或 CORS 的装配语义；现有 handler/middleware 回归覆盖，属性化需要重建整套路由而非领域不变量。                            |
 | B067           | 缺陷是「链上审计块在验证前序列化」的特定调用顺序；现有 use case 测试已直接观察该顺序，属性化需要可观测的 chain 序列化钩子。                     |
-| B073/B077      | 历史分页需要构造多 owner 或不可读 event 行，并验证跨页不重不漏；需要专门的 SQLite 脏行 fixture，超出本轮领域属性范围。                          |
 | B076           | 无界 list 的修复是 handler 分页上限，属于表示层参数钳制，现有 handler 分页测试已覆盖边界。                                                      |
-| B001/B063      | 需要事件总线故障注入（提交成功但审计发布失败）；现有回归与 `TestAuditPublishFailure_OpStillCommits` 覆盖，属性化需要可控事件总线时序。          |
 | B004/B008      | 并发/多进程账本高度；属性测试运行在单进程，无法真实重建第二个进程或 SQLite busy 竞争。                                                          |
-| B110/B111/B116 | config/CLI 表面或进程级行为，由 CLI 测试与 `ratelimit`/组合根测试覆盖，不适合放进领域属性包。                                                   |
+| B111           | CLI 表面：fix 同提交的直接 CLI 回归已覆盖（阶段 6 复核）；B110/B116 已在阶段 8 属性化。                                                         |
 | B003/B048/B099 | 阶段 1 已标注豁免并在后续补测；不属于本轮簇。                                                                                                   |
 
 ## 5. 验证命令与结果
