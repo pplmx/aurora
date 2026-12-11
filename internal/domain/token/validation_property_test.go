@@ -127,7 +127,20 @@ func TestZeroAddressOwnershipRules(t *testing.T) {
 		if transferIsZero {
 			transferTo = zeroAddress()
 		}
-		ownerBefore := initial
+		// The mint may have credited this exact address (transferTo can equal
+		// recipient), and it credited the owner when recipient==owner. Read both
+		// balances after the mint instead of assuming owner==initial, so a
+		// self/overlapping generated address cannot make the expectation wrong.
+		ownerBeforeAmount, err := repo.GetAccountBalance(symbol, owner)
+		if err != nil {
+			t.Fatalf("read owner balance before transfer: %v", err)
+		}
+		ownerBefore := ownerBeforeAmount.Int64()
+		transferToBeforeAmount, err := repo.GetAccountBalance(symbol, transferTo)
+		if err != nil {
+			t.Fatalf("read transfer recipient balance before transfer: %v", err)
+		}
+		transferToBefore := transferToBeforeAmount.Int64()
 		_, err = service.Transfer(&TransferRequest{
 			TokenID: symbol, From: owner, To: transferTo, Amount: NewAmount(transferAmount), PrivateKey: ownerPriv,
 		})
@@ -138,8 +151,8 @@ func TestZeroAddressOwnershipRules(t *testing.T) {
 			if balance, balErr := repo.GetAccountBalance(symbol, owner); balErr != nil || !amountIs(balance, ownerBefore) {
 				t.Fatalf("rejected transfer changed the sender balance: %v (err %v)", balance, balErr)
 			}
-			if balance, balErr := repo.GetAccountBalance(symbol, transferTo); balErr != nil || !amountIs(balance, 0) {
-				t.Fatalf("rejected transfer credited the zero address: %v (err %v)", balance, balErr)
+			if balance, balErr := repo.GetAccountBalance(symbol, transferTo); balErr != nil || !amountIs(balance, transferToBefore) {
+				t.Fatalf("rejected transfer changed the zero address balance: %v (err %v), want %d", balance, balErr, transferToBefore)
 			}
 		} else {
 			if err != nil {
@@ -148,8 +161,8 @@ func TestZeroAddressOwnershipRules(t *testing.T) {
 			if balance, balErr := repo.GetAccountBalance(symbol, owner); balErr != nil || !amountIs(balance, ownerBefore-transferAmount) {
 				t.Fatalf("sender balance = %v (err %v), want %d", balance, balErr, ownerBefore-transferAmount)
 			}
-			if balance, balErr := repo.GetAccountBalance(symbol, transferTo); balErr != nil || !amountIs(balance, transferAmount) {
-				t.Fatalf("recipient balance = %v (err %v), want %d", balance, balErr, transferAmount)
+			if balance, balErr := repo.GetAccountBalance(symbol, transferTo); balErr != nil || !amountIs(balance, transferToBefore+transferAmount) {
+				t.Fatalf("recipient balance = %v (err %v), want %d", balance, balErr, transferToBefore+transferAmount)
 			}
 		}
 	})
