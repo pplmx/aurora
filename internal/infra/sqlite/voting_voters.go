@@ -77,6 +77,20 @@ func (r *VotingRepository) ListVoters(limit, offset int) ([]*voting.Voter, error
 	return r.listVoters("", nil, limit, offset)
 }
 
+// votingVoterMatchFilter is the definition of a voter match: the stored column
+// folded by SQL LOWER contains the folded and escaped term. ListMatchingVoters
+// uses it as the scan fallback and as the re-check applied to index candidates.
+const votingVoterMatchFilter = `lower(name) LIKE ? ESCAPE '\' OR lower(public_key) LIKE ? ESCAPE '\'`
+
+// votingVoterSearch covers the columns voter search reads. The column order
+// matches the placeholders in votingVoterMatchFilter.
+var votingVoterSearch = searchTable{
+	index:   ftsTable{base: "voters", columns: []string{"name", "public_key"}},
+	filter:  votingVoterMatchFilter,
+	rowid:   "rowid",
+	columns: 2,
+}
+
 // ListMatchingVoters searches the roll by name and public key, so a search finds
 // a voter whose row is not on the loaded page. The escaping and case-folding
 // mirror the token, NFT, oracle, lottery and audit searches.
@@ -85,8 +99,14 @@ func (r *VotingRepository) ListMatchingVoters(term string, limit, offset int) ([
 	if !ok {
 		return r.ListVoters(limit, offset)
 	}
-	where := `WHERE lower(name) LIKE ? ESCAPE '\' OR lower(public_key) LIKE ? ESCAPE '\'`
-	return r.listVoters(where, []any{like, like}, limit, offset)
+	where, args, matched, err := votingVoterSearch.where(r.db, r.ftsAvailable, term, like)
+	if err != nil {
+		return nil, err
+	}
+	if !matched {
+		return nil, nil
+	}
+	return r.listVoters(where, args, limit, offset)
 }
 
 // listVoters is the one paged read: ListVoters and ListMatchingVoters differ only

@@ -20,6 +20,11 @@ type oracleExec interface {
 type OracleRepository struct {
 	db   *sql.DB
 	exec oracleExec
+	// ftsAvailable reports that the trigram search index exists for this
+	// handle. The zero value (including WithTx copies) keeps the LIKE
+	// fallback, so a transaction-scoped repository never assumes an index it
+	// did not create.
+	ftsAvailable bool
 }
 
 func NewOracleRepository(path string) (*OracleRepository, error) {
@@ -123,7 +128,29 @@ func (r *OracleRepository) initTables() error {
 			return fmt.Errorf("failed to exec query: %w", err)
 		}
 	}
+	// The search index is created after the table it covers, and failure is
+	// returned rather than swallowed: a repository that silently searched
+	// without its index would still be correct but would scan on every read.
+	if err := ensureFTSTable(r.db, oracleSearch.index); err != nil {
+		return err
+	}
+	r.ftsAvailable = true
 	return nil
+}
+
+// oracleMatchFilter is the definition of a data-source match: the stored column
+// folded by SQL LOWER contains the folded and escaped term. ListMatchingSources
+// uses it as the scan fallback and as the re-check applied to index candidates.
+const oracleMatchFilter = `lower(id) LIKE ? ESCAPE '\' OR lower(name) LIKE ? ESCAPE '\'
+		OR lower(type) LIKE ? ESCAPE '\' OR lower(url) LIKE ? ESCAPE '\'`
+
+// oracleSearch covers the columns data-source search reads. The column order
+// matches the placeholders in oracleMatchFilter.
+var oracleSearch = searchTable{
+	index:   ftsTable{base: "data_sources", columns: []string{"id", "name", "type", "url"}},
+	filter:  oracleMatchFilter,
+	rowid:   "rowid",
+	columns: 4,
 }
 
 func (r *OracleRepository) SaveData(data *oracle.OracleData) error {
@@ -238,9 +265,14 @@ func (r *OracleRepository) ListMatchingSources(term string, limit, offset int) (
 	if !ok {
 		return r.ListSources(limit, offset)
 	}
-	where := `WHERE lower(id) LIKE ? ESCAPE '\' OR lower(name) LIKE ? ESCAPE '\'
-		OR lower(type) LIKE ? ESCAPE '\' OR lower(url) LIKE ? ESCAPE '\'`
-	return r.listSources(where, []any{like, like, like, like}, limit, offset)
+	where, args, matched, err := oracleSearch.where(r.db, r.ftsAvailable, term, like)
+	if err != nil {
+		return nil, err
+	}
+	if !matched {
+		return nil, nil
+	}
+	return r.listSources(where, args, limit, offset)
 }
 
 // listSources is the one paged read: ListSources and ListMatchingSources differ

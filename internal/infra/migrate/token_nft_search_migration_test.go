@@ -23,7 +23,7 @@ func TestRealMigrations_TokenNFTSearchIndexUpgradeAndRollback(t *testing.T) {
 
 	version, err := m.Up(0)
 	require.NoError(t, err)
-	require.Equal(t, uint(11), version)
+	require.Equal(t, uint(12), version)
 
 	db, err := sql.Open("sqlite", sqlite.DSN(dbPath))
 	require.NoError(t, err)
@@ -44,7 +44,7 @@ func TestRealMigrations_TokenNFTSearchIndexUpgradeAndRollback(t *testing.T) {
 	require.Equal(t, 1, tokenIndexed, "the insert trigger must index new tokens")
 	require.Equal(t, 1, nftIndexed, "the insert trigger must index new NFTs")
 
-	version, err = m.Down(1)
+	version, err = m.Down(2)
 	require.NoError(t, err)
 	require.Equal(t, uint(10), version)
 	var ftsTables int
@@ -61,7 +61,7 @@ func TestRealMigrations_TokenNFTSearchIndexUpgradeAndRollback(t *testing.T) {
 
 	version, err = m.Up(0)
 	require.NoError(t, err)
-	require.Equal(t, uint(11), version)
+	require.Equal(t, uint(12), version)
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM tokens_fts`).Scan(&tokenIndexed))
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM nfts_fts`).Scan(&nftIndexed))
 	require.Equal(t, 1, tokenIndexed, "re-applying 000011 must backfill existing tokens")
@@ -103,7 +103,7 @@ func TestRealMigrations_AcceptsBootstrappedTokenNFTSearchIndexes(t *testing.T) {
 	defer func() { _ = m.Close() }()
 	version, err := m.Up(0)
 	require.NoError(t, err, "migration must accept an already-bootstrapped search index")
-	require.Equal(t, uint(11), version)
+	require.Equal(t, uint(12), version)
 
 	tokenRepo, err = sqlite.NewTokenRepository(dbPath)
 	require.NoError(t, err)

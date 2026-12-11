@@ -65,6 +65,22 @@ func (r *VotingRepository) ListCandidates(limit, offset int) ([]*voting.Candidat
 	return r.listCandidates("", nil, limit, offset)
 }
 
+// votingCandidateMatchFilter is the definition of a candidate match: the stored
+// column folded by SQL LOWER contains the folded and escaped term.
+// ListMatchingCandidates uses it as the scan fallback and as the re-check
+// applied to index candidates.
+const votingCandidateMatchFilter = `lower(id) LIKE ? ESCAPE '\' OR lower(name) LIKE ? ESCAPE '\'
+		OR lower(party) LIKE ? ESCAPE '\' OR lower(program) LIKE ? ESCAPE '\'`
+
+// votingCandidateSearch covers the columns candidate search reads. The column
+// order matches the placeholders in votingCandidateMatchFilter.
+var votingCandidateSearch = searchTable{
+	index:   ftsTable{base: "candidates", columns: []string{"id", "name", "party", "program"}},
+	filter:  votingCandidateMatchFilter,
+	rowid:   "rowid",
+	columns: 4,
+}
+
 // ListMatchingCandidates searches the ballot by id, name, party and program, so a
 // search finds a candidate whose row is not on the loaded page.
 func (r *VotingRepository) ListMatchingCandidates(term string, limit, offset int) ([]*voting.Candidate, error) {
@@ -72,9 +88,14 @@ func (r *VotingRepository) ListMatchingCandidates(term string, limit, offset int
 	if !ok {
 		return r.ListCandidates(limit, offset)
 	}
-	where := `WHERE lower(id) LIKE ? ESCAPE '\' OR lower(name) LIKE ? ESCAPE '\'
-		OR lower(party) LIKE ? ESCAPE '\' OR lower(program) LIKE ? ESCAPE '\'`
-	return r.listCandidates(where, []any{like, like, like, like}, limit, offset)
+	where, args, matched, err := votingCandidateSearch.where(r.db, r.ftsAvailable, term, like)
+	if err != nil {
+		return nil, err
+	}
+	if !matched {
+		return nil, nil
+	}
+	return r.listCandidates(where, args, limit, offset)
 }
 
 // listCandidates is the one paged read: ListCandidates and ListMatchingCandidates

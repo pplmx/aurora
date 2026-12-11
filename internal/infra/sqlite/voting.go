@@ -28,6 +28,11 @@ type votingExec interface {
 type VotingRepository struct {
 	db   *sql.DB
 	exec votingExec // nil => use db
+	// ftsAvailable reports that all three voting search indexes exist for this
+	// handle. The zero value (including WithTx copies) keeps the LIKE
+	// fallback, so a transaction-scoped repository never assumes an index it
+	// did not create.
+	ftsAvailable bool
 }
 
 func NewVotingRepository(db *sql.DB) (*VotingRepository, error) {
@@ -141,7 +146,19 @@ func (r *VotingRepository) createTables() error {
 	// Old self-bootstrapped databases predate the denormalized candidate id.
 	// CREATE TABLE IF NOT EXISTS cannot add it, so upgrade in place and
 	// backfill from the immutable vote rows before the tally reads the index.
-	return r.ensureClaimCandidateColumn()
+	if err := r.ensureClaimCandidateColumn(); err != nil {
+		return err
+	}
+	// The three search indexes are created together and the flag is set only
+	// after all of them exist: a partially indexed repository would silently
+	// scan on the missing surfaces, so the open fails instead.
+	for _, search := range []searchTable{votingSessionSearch, votingCandidateSearch, votingVoterSearch} {
+		if err := ensureFTSTable(r.db, search.index); err != nil {
+			return err
+		}
+	}
+	r.ftsAvailable = true
+	return nil
 }
 
 // q returns the executor this repository reads/writes through: the pooled DB

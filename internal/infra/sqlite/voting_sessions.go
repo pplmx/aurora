@@ -56,6 +56,22 @@ func (r *VotingRepository) ListSessions(limit, offset int) ([]*voting.Session, e
 	return r.listSessions("", nil, limit, offset)
 }
 
+// votingSessionMatchFilter is the definition of a session match: the stored
+// column folded by SQL LOWER contains the folded and escaped term.
+// ListMatchingSessions uses it as the scan fallback and as the re-check applied
+// to index candidates.
+const votingSessionMatchFilter = `lower(id) LIKE ? ESCAPE '\' OR lower(title) LIKE ? ESCAPE '\'
+		OR lower(status) LIKE ? ESCAPE '\'`
+
+// votingSessionSearch covers the columns session search reads. The column
+// order matches the placeholders in votingSessionMatchFilter.
+var votingSessionSearch = searchTable{
+	index:   ftsTable{base: "voting_sessions", columns: []string{"id", "title", "status"}},
+	filter:  votingSessionMatchFilter,
+	rowid:   "rowid",
+	columns: 3,
+}
+
 // ListMatchingSessions searches the sessions by id, title and status, so a search
 // finds a session whose row is not on the loaded page.
 func (r *VotingRepository) ListMatchingSessions(term string, limit, offset int) ([]*voting.Session, error) {
@@ -63,9 +79,14 @@ func (r *VotingRepository) ListMatchingSessions(term string, limit, offset int) 
 	if !ok {
 		return r.ListSessions(limit, offset)
 	}
-	where := `WHERE lower(id) LIKE ? ESCAPE '\' OR lower(title) LIKE ? ESCAPE '\'
-		OR lower(status) LIKE ? ESCAPE '\'`
-	return r.listSessions(where, []any{like, like, like}, limit, offset)
+	where, args, matched, err := votingSessionSearch.where(r.db, r.ftsAvailable, term, like)
+	if err != nil {
+		return nil, err
+	}
+	if !matched {
+		return nil, nil
+	}
+	return r.listSessions(where, args, limit, offset)
 }
 
 // listSessions is the one paged read: ListSessions and ListMatchingSessions differ
