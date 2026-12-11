@@ -343,7 +343,7 @@ func TestRealMigrations_ClaimCandidateColumnUpgradeAndRollback(t *testing.T) {
 
 	version, err := m.Up(0)
 	require.NoError(t, err)
-	require.Equal(t, uint(9), version)
+	require.Equal(t, uint(10), version)
 
 	db, err := sql.Open("sqlite", dbPath)
 	require.NoError(t, err)
@@ -357,7 +357,7 @@ func TestRealMigrations_ClaimCandidateColumnUpgradeAndRollback(t *testing.T) {
 		VALUES ('s1', 'voter-1', 'v1', '', 1)`)
 	require.NoError(t, err)
 
-	version, err = m.Down(1)
+	version, err = m.Down(2)
 	require.NoError(t, err)
 	require.Equal(t, uint(8), version)
 
@@ -368,7 +368,7 @@ func TestRealMigrations_ClaimCandidateColumnUpgradeAndRollback(t *testing.T) {
 
 	version, err = m.Up(0)
 	require.NoError(t, err)
-	require.Equal(t, uint(9), version)
+	require.Equal(t, uint(10), version)
 	require.True(t, claimColumnPresent(t, db), "re-applying 000009 must restore candidate_id")
 	var candidateID string
 	require.NoError(t, db.QueryRow(`SELECT candidate_id FROM session_vote_claims WHERE vote_id = 'v1'`).Scan(&candidateID))
@@ -394,4 +394,49 @@ func claimColumnPresent(t *testing.T, db *sql.DB) bool {
 	}
 	require.NoError(t, rows.Err())
 	return false
+}
+
+// TestRealMigrations_LotterySearchIndexUpgradeAndRollback covers 000010 in
+// both directions: the index keeps records written after it exists, rollback
+// drops only the derived index, and re-applying backfills existing rows.
+func TestRealMigrations_LotterySearchIndexUpgradeAndRollback(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "aurora.db")
+	m, err := New(dbPath, realMigrationsDir())
+	require.NoError(t, err)
+	defer func() { _ = m.Close() }()
+
+	version, err := m.Up(0)
+	require.NoError(t, err)
+	require.Equal(t, uint(10), version)
+
+	db, err := sql.Open("sqlite", dbPath)
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	_, err = db.Exec(`INSERT INTO lottery_records
+		(id, block_height, seed, participants, winners, winner_addresses, vrf_proof, vrf_output, timestamp, verified)
+		VALUES ('m1', 1, 'search-marker', '[]', '[]', '[]', 'p', 'o', 1, 0)`)
+	require.NoError(t, err)
+
+	var indexed int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM lottery_records_fts`).Scan(&indexed))
+	require.Equal(t, 1, indexed, "the insert trigger must index new records")
+
+	version, err = m.Down(1)
+	require.NoError(t, err)
+	require.Equal(t, uint(9), version)
+	var ftsTables int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name = 'lottery_records_fts'`).Scan(&ftsTables))
+	require.Zero(t, ftsTables, "000010 rollback must drop the index")
+	var records int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM lottery_records`).Scan(&records))
+	require.Equal(t, 1, records, "rollback must keep the records")
+
+	version, err = m.Up(0)
+	require.NoError(t, err)
+	require.Equal(t, uint(10), version)
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM lottery_records_fts`).Scan(&indexed))
+	require.Equal(t, 1, indexed, "re-applying 000010 must backfill existing records")
+	var id string
+	require.NoError(t, db.QueryRow(`SELECT id FROM lottery_records_fts WHERE lottery_records_fts MATCH '"marker"'`).Scan(&id))
+	require.Equal(t, "m1", id)
 }

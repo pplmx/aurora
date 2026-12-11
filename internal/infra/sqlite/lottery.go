@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/pplmx/aurora/internal/domain/lottery"
 	"github.com/pplmx/aurora/internal/utils"
@@ -36,6 +38,10 @@ type LotteryRepository struct {
 	db     *sql.DB
 	dbPath string
 	exec   lotteryExec
+	// ftsAvailable remembers that ensureSearchIndex succeeded for this handle.
+	// The zero value (including WithTx copies) falls back to LIKE, so a
+	// transaction-scoped repository never assumes an index it did not create.
+	ftsAvailable bool
 }
 
 // lotteryNewestFirst is the one ordering every newest-first lottery read uses.
@@ -147,6 +153,10 @@ func (r *LotteryRepository) createTables() error {
 			return err
 		}
 	}
+	if err := r.ensureSearchIndex(); err != nil {
+		return err
+	}
+	r.ftsAvailable = true
 
 	return nil
 }
@@ -272,6 +282,26 @@ func (r *LotteryRepository) ListMatching(term string, limit, offset int) ([]*lot
 	if !ok {
 		return r.List(limit, offset)
 	}
+	if r.ftsAvailable {
+		if match, searchable := ftsQueryTerm(term); searchable {
+			// A term shared by most rows (e.g. "seed") matches the whole
+			// index; FTS then has to sort the same page as LIKE and costs more.
+			// Probe a bounded prefix of the match list and fall back when the
+			// term is too broad, so the index never makes a dense search slower
+			// than the scan it replaced.
+			broad, err := r.ftsTermTooBroad(match, maxFTSPageMatches)
+			if err != nil {
+				return nil, err
+			}
+			if !broad {
+				where := `WHERE l.rowid IN (
+					SELECT rowid FROM lottery_records_fts
+					WHERE lottery_records_fts MATCH ?
+				)`
+				return r.list(where, []any{match}, limit, offset)
+			}
+		}
+	}
 	where := `WHERE lower(l.id) LIKE ? ESCAPE '\' OR lower(l.seed) LIKE ? ESCAPE '\'
 		OR lower(l.participants) LIKE ? ESCAPE '\' OR lower(l.winners) LIKE ? ESCAPE '\'`
 	return r.list(where, []any{like, like, like, like}, limit, offset)
@@ -357,4 +387,93 @@ func (r *LotteryRepository) Close() error {
 		return r.db.Close()
 	}
 	return nil
+}
+
+// ensureSearchIndex creates the FTS5 trigram index that backs ListMatching and
+// backfills rows written before the index existed. It is idempotent so both
+// the self-bootstrap path (API/desktop never run migrations) and migration
+// 000010 can call it on an existing database without rebuilding anything.
+//
+// The indexed text is SQL LOWER of each column, matching the folding in the
+// LIKE query this replaces. The trigram tokenizer is case-sensitive on that
+// folded text; the term is folded by the same Go strings.ToLower that
+// likeContains uses, so the two paths see identical strings for valid UTF-8
+// input.
+func (r *LotteryRepository) ensureSearchIndex() error {
+	statements := []string{
+		`CREATE VIRTUAL TABLE IF NOT EXISTS lottery_records_fts USING fts5(
+			id, seed, participants, winners,
+			tokenize = 'trigram case_sensitive 1 remove_diacritics 0'
+		)`,
+		`CREATE TRIGGER IF NOT EXISTS lottery_records_fts_ai AFTER INSERT ON lottery_records BEGIN
+			INSERT INTO lottery_records_fts (rowid, id, seed, participants, winners)
+			VALUES (new.rowid, lower(new.id), lower(new.seed), lower(new.participants), lower(new.winners));
+		END`,
+		`CREATE TRIGGER IF NOT EXISTS lottery_records_fts_ad AFTER DELETE ON lottery_records BEGIN
+			DELETE FROM lottery_records_fts WHERE rowid = old.rowid;
+		END`,
+		`CREATE TRIGGER IF NOT EXISTS lottery_records_fts_au AFTER UPDATE ON lottery_records BEGIN
+			DELETE FROM lottery_records_fts WHERE rowid = old.rowid;
+			INSERT INTO lottery_records_fts (rowid, id, seed, participants, winners)
+			VALUES (new.rowid, lower(new.id), lower(new.seed), lower(new.participants), lower(new.winners));
+		END`,
+		`INSERT INTO lottery_records_fts (rowid, id, seed, participants, winners)
+		 SELECT rowid, lower(id), lower(seed), lower(participants), lower(winners)
+		 FROM lottery_records
+		 WHERE rowid NOT IN (SELECT rowid FROM lottery_records_fts)`,
+	}
+	for _, statement := range statements {
+		if _, err := r.db.Exec(statement); err != nil {
+			return fmt.Errorf("create lottery search index: %w", err)
+		}
+	}
+	return nil
+}
+
+// maxFTSPageMatches bounds how many matches the index may return before the
+// search falls back to the LIKE scan. Below it, reading and sorting the match
+// list is cheaper than scanning the table; above it, the sort dominates and the
+// original scan is the better path.
+const maxFTSPageMatches = 256
+
+// ftsTermTooBroad reports whether term selects more than max matches. It reads
+// max+1 rowids and stops, so a dense term costs only the bounded prefix rather
+// than materialising every match.
+func (r *LotteryRepository) ftsTermTooBroad(match string, max int) (bool, error) {
+	rows, err := r.db.Query(
+		`SELECT rowid FROM lottery_records_fts
+		 WHERE lottery_records_fts MATCH ? LIMIT ?`,
+		match, max+1,
+	)
+	if err != nil {
+		return false, fmt.Errorf("probe lottery search index: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	count := 0
+	for rows.Next() {
+		count++
+		if count > max {
+			return true, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, fmt.Errorf("probe lottery search index: %w", err)
+	}
+	return false, nil
+}
+
+// ftsQueryTerm reports whether term can use the trigram index and returns the
+// FTS5 phrase to match. Terms shorter than three runes, invalid UTF-8, NULs and
+// the empty term fall back to LIKE: trigram cannot index a shorter substring,
+// and the fallback keeps those edge cases byte-for-byte identical.
+func ftsQueryTerm(term string) (string, bool) {
+	term = strings.TrimSpace(term)
+	if term == "" || !utf8.ValidString(term) || strings.ContainsRune(term, 0) {
+		return "", false
+	}
+	if utf8.RuneCountInString(term) < 3 {
+		return "", false
+	}
+	term = strings.ToLower(term)
+	return `"` + strings.ReplaceAll(term, `"`, `""`) + `"`, true
 }
