@@ -6,13 +6,13 @@
 
 ## 模型与不变量
 
-| 模型             | 对应实现                                                       | 检查的不变量                                                                    |
-| ---------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `tla/Token.tla`  | `internal/domain/token`、`infra/sqlite/token_*`                | 供应量 = Σ 余额；余额非负；类型边界                                             |
-| `tla/Nonce.tla`  | `infra/events/replay.go`                                       | 每 (token, owner) 的 nonce 连续、唯一、不重号                                   |
-| `tla/Voting.tla` | `app/votingapp`、`infra/sqlite/voting*`、`session_vote_claims` | claims 与 ballots 一致；每 voter/session 一张票；tally 等于选票数；draft 无选票 |
-| `tla/Ledger.tla` | `infra/blockchain/block.go`、`load.go`                         | 高度连续、prev/hash 链接、内存与持久化一致                                      |
-| `tla/NFT.tla`    | `domain/nft/service.go`、`sqlite/nft.go`                       | 单一 owner；burn 后保留历史；操作计数                                           |
+| 模型             | 对应实现                                                       | 检查的不变量                                                                                      |
+| ---------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `tla/Token.tla`  | `internal/domain/token`、`infra/sqlite/token_*`                | 供应量 = Σ 余额；余额非负；类型边界                                                               |
+| `tla/Nonce.tla`  | `infra/events/replay.go`                                       | 每 (token, owner) 的 nonce 连续、唯一、不重号                                                     |
+| `tla/Voting.tla` | `app/votingapp`、`infra/sqlite/voting*`、`session_vote_claims` | claims 与 ballots 一致；每 voter/session 一张票；tally 等于选票数；draft 无选票；End 后选票集冻结 |
+| `tla/Ledger.tla` | `infra/blockchain/block.go`、`load.go`                         | 高度连续、prev/hash 链接、内存与持久化一致                                                        |
+| `tla/NFT.tla`    | `domain/nft/service.go`、`sqlite/nft.go`                       | 单一 owner；burn 后保留历史；操作计数                                                             |
 
 ## 运行
 

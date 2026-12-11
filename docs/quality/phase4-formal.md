@@ -110,8 +110,11 @@ TLA2TOOLS=/tmp/tla2tools.jar just formal
 - Draft 无票：Cast 前置要求 active，Start 之前 ballots 为空，Start 不产生选票；
   一旦离开 draft 不会回到 draft（Start 只从 draft 出发），故 `DraftHasNoBallots`
   保持。
-- 未证明的时序部分：End 后不再 Cast 是 Next 的守卫（模型中没有违反它的转移），
-  但没有把它写成 TLA+ 时序属性；标记为 I10 部分覆盖。
+- End 后不再接受：End 把该会话当时的选票集冻结到 `frozen[s]`，后续 Cast 只允许
+  在 active 时增长 `ballots`；状态不变量 `FrozenBallots` 要求
+  `status[s]="ended" => {b ∈ ballots : b[2]=s} = frozen[s]`。若动作守卫被削弱
+  允许 ended 后 Cast，TLC 在该动作后立即报违例（第 5 节）。这用历史变量表达了
+  “结束后不再新增”的时序性质，没有引入 liveness 检查。
 
 ### 4.4 Ledger：ChainIntegrity
 
@@ -160,8 +163,8 @@ TLA2TOOLS=/tmp/tla2tools.jar just formal
   恢复。
 - **密码学与 IO。** Ed25519、VRF、SHA-256 的工作量证明、文件系统/网络错误不在
   模型内，由属性/回归测试覆盖（I17/I20 等）。
-- **时序性质。** 只做了安全检查（invariant），没有写 liveness/temporal 属性；
-  “End 后不再接受选票”属于这一类。
+- **时序性质。** 只做了安全检查（invariant/liveness 未覆盖）；“End 后不再接受”
+  用 End 冻结选票集的状态不变量表达，不是完整的 TLA+ 时序属性检查。
 
 ## 7. 门禁 4 验收
 

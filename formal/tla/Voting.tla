@@ -6,32 +6,35 @@ EXTENDS Naturals, FiniteSets, TLC
 \* is the model of session_vote_claims' (session_id, voter_pk) primary key.
 CONSTANTS Voters, Candidates, Sessions
 
-VARIABLES status, claims, ballots, tally
+VARIABLES status, claims, ballots, tally, frozen
 
-vars == <<status, claims, ballots, tally>>
+vars == <<status, claims, ballots, tally, frozen>>
 
 TypeOK ==
     /\ status \in [Sessions -> {"draft", "active", "ended"}]
     /\ claims \subseteq Sessions \X Voters
     /\ ballots \subseteq Voters \X Sessions \X Candidates
     /\ tally \in [Candidates -> [Sessions -> 0..Cardinality(Voters)]]
+    /\ frozen \in [Sessions -> SUBSET (Voters \X Sessions \X Candidates)]
 
 Init ==
     /\ status = [s \in Sessions |-> "draft"]
     /\ claims = {}
     /\ ballots = {}
     /\ tally = [c \in Candidates |-> [s \in Sessions |-> 0]]
+    /\ frozen = [s \in Sessions |-> {}]
 
 Start(s) ==
     /\ s \in Sessions
     /\ status[s] = "draft"
     /\ status' = [status EXCEPT ![s] = "active"]
-    /\ UNCHANGED <<claims, ballots, tally>>
+    /\ UNCHANGED <<claims, ballots, tally, frozen>>
 
 End(s) ==
     /\ s \in Sessions
     /\ status[s] = "active"
     /\ status' = [status EXCEPT ![s] = "ended"]
+    /\ frozen' = [frozen EXCEPT ![s] = {b \in ballots : b[2] = s}]
     /\ UNCHANGED <<claims, ballots, tally>>
 
 Cast(v, s, c) ==
@@ -43,7 +46,7 @@ Cast(v, s, c) ==
     /\ claims' = claims \cup {<<s, v>>}
     /\ ballots' = ballots \cup {<<v, s, c>>}
     /\ tally' = [tally EXCEPT ![c][s] = @ + 1]
-    /\ UNCHANGED status
+    /\ UNCHANGED <<status, frozen>>
 
 Next ==
     \/ \E s \in Sessions: Start(s)
@@ -68,6 +71,13 @@ DraftHasNoBallots ==
     \A s \in Sessions:
         status[s] = "draft" => \A b \in ballots: b[2] /= s
 
-Inv == TypeOK /\ ClaimsMatch /\ OneBallotPerVoterSession /\ TallyMatches /\ DraftHasNoBallots
+\* End freezes the session's ballot set. A Cast action that somehow kept
+\* running after End would grow balls without growing frozen[s], so this
+\* state invariant is the "no votes after End" check.
+FrozenBallots ==
+    \A s \in Sessions:
+        status[s] = "ended" => {b \in ballots : b[2] = s} = frozen[s]
+
+Inv == TypeOK /\ ClaimsMatch /\ OneBallotPerVoterSession /\ TallyMatches /\ DraftHasNoBallots /\ FrozenBallots
 
 ====
