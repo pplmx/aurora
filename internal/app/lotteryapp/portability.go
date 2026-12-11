@@ -245,6 +245,41 @@ func importDetail(err error) string {
 	return err.Error()
 }
 
+// batchWriter is the optional capability ImportRecords probes for to store a
+// document's accepted records in batches. It is unexported and deliberately not
+// part of lottery.Repository: every existing repository and fake keeps the
+// per-record path, and only a concrete store that opts in by implementing
+// SaveBatch takes the batch path.
+//
+// Contract: one SaveBatch call persists every record it is given or none. A
+// non-nil error means no record of that call reached storage, so ImportRecords
+// may replay those records through the per-record path without double-writing.
+type batchWriter interface {
+	SaveBatch(records []*lottery.LotteryRecord) error
+}
+
+const (
+	// importBatchChunkSize bounds one SaveBatch transaction by record count. One
+	// chunk holds the SQLite write lock for the duration of its transaction, and
+	// a 512-record chunk of benchmark-shape draws measured 76 ms (phase 8 report),
+	// far below the repository's 5 s busy timeout.
+	importBatchChunkSize = 512
+	// importBatchChunkIndexBytes bounds one SaveBatch transaction by the text
+	// FTS5 has to tokenize. The record-count bound alone would let a few
+	// maximum-size draws (10,000 participants) put megabytes of high-entropy text
+	// under one write lock; 1 MiB of such text measures about 0.5 s, so this cap
+	// keeps the lock hold near that figure instead of growing with record size.
+	importBatchChunkIndexBytes = 1 << 20
+)
+
+// acceptedImport is one record that passed the per-record checks and waits for
+// storage, together with its position in the document. The position is kept so
+// every rejection is reported with the index the caller's document had.
+type acceptedImport struct {
+	index  int
+	record lottery.LotteryRecord
+}
+
 // ImportRecords stores the draws of a portable document. It is the single
 // implementation behind `aurora lottery import` and the desktop shell's native
 // Import action.
@@ -262,21 +297,38 @@ func importDetail(err error) string {
 // rejections are reported in ImportResult.Rejected, not as an error: callers
 // decide how loudly to report a partial import (the CLI exits non-zero, the
 // desktop shows a warning).
+//
+// When the repository implements batchWriter, the accepted records are written
+// in transactions bounded by record count and indexed-text size after the
+// per-record validation, proof and existence checks. If the first transaction
+// fails, the whole document is replayed through the per-record path; if a later
+// one fails, only the uncommitted document suffix is replayed, so write-failure
+// accounting stays identical without rewriting what earlier batches committed.
+// A repository without the capability only ever takes the per-record path.
+//
+// The per-record loop below is the accounting fallback for a non-capable
+// repository and for every failed batch (the batch pre-pass repeats the same
+// checks without writing). internal/repocheck pins the guards inside this
+// function so a refactor cannot move them away from the import entry point
+// unnoticed.
 func ImportRecords(repo lottery.Repository, document []byte) (ImportResult, error) {
-	var records []lottery.LotteryRecord
-	if err := json.Unmarshal(document, &records); err != nil {
-		return ImportResult{}, &ImportDocumentError{detail: importDetail(err)}
+	records, err := decodeImportDocument(document)
+	if err != nil {
+		return ImportResult{}, err
 	}
-	// json.Unmarshal accepts a literal null into a slice and leaves it nil.
-	// Treating that as an empty document reported a successful import of 0
-	// records for a file that is not the portable array format at all.
-	if records == nil {
-		return ImportResult{}, &ImportDocumentError{
-			detail: "expected a JSON array of lottery records, got null",
-		}
-	}
+
 	result := ImportResult{Total: len(records)}
-	for i, record := range records {
+	start := 0
+	if writer, ok := repo.(batchWriter); ok {
+		batchResult, replayFrom, batched := importRecordsBatch(repo, writer, records)
+		if batched {
+			return batchResult, nil
+		}
+		result = batchResult
+		start = replayFrom
+	}
+	for offset, record := range records[start:] {
+		i := start + offset
 		if err := record.Validate(); err != nil {
 			result.reject(i, ImportRejectInvalid)
 			continue
@@ -301,4 +353,151 @@ func ImportRecords(repo lottery.Repository, document []byte) (ImportResult, erro
 		result.Imported++
 	}
 	return result, nil
+}
+
+// decodeImportDocument parses the portable array and rejects the two shapes
+// json.Unmarshal accepts that are not an export: malformed JSON and a literal
+// null (which unmarshals into a nil slice).
+func decodeImportDocument(document []byte) ([]lottery.LotteryRecord, error) {
+	var records []lottery.LotteryRecord
+	if err := json.Unmarshal(document, &records); err != nil {
+		return nil, &ImportDocumentError{detail: importDetail(err)}
+	}
+	// json.Unmarshal accepts a literal null into a slice and leaves it nil.
+	// Treating that as an empty document reported a successful import of 0
+	// records for a file that is not the portable array format at all.
+	if records == nil {
+		return nil, &ImportDocumentError{
+			detail: "expected a JSON array of lottery records, got null",
+		}
+	}
+	return records, nil
+}
+
+// importRecordsBatch runs the same per-record checks without writing, then
+// stores the accepted records in chunks. A record that repeats an accepted id is
+// refused as existing: on the per-record path the first copy would already have
+// been saved when the duplicate reached its existence check.
+//
+// The caller replays through its per-record loop when the returned bool is
+// false. replayFrom is the document index to resume from: 0 when the first chunk
+// failed (nothing was stored, so the whole document is replayed), otherwise the
+// first record of the failed chunk (earlier chunks are committed and must not be
+// rewritten). The returned result is the accounting for the committed prefix in
+// that case. Replaying the suffix is what makes a duplicate after a failed write
+// match sequential semantics: the failed write stored nothing, so its later copy
+// must be retried, not reported as existing from the pre-pass answer.
+func importRecordsBatch(repo lottery.Repository, writer batchWriter, records []lottery.LotteryRecord) (ImportResult, int, bool) {
+	result := ImportResult{Total: len(records)}
+	accepted := make([]acceptedImport, 0, len(records))
+	seen := make(map[string]struct{}, len(records))
+	for i, record := range records {
+		if err := record.Validate(); err != nil {
+			result.reject(i, ImportRejectInvalid)
+			continue
+		}
+		report := VerifyRecord(&record)
+		if !report.IntegrityOK {
+			result.reject(i, ImportRejectProof)
+			continue
+		}
+		record.Verified = report.ProofVerified
+		if _, duplicate := seen[record.ID]; duplicate {
+			result.reject(i, ImportRejectExists)
+			continue
+		}
+		if existing, err := repo.GetByID(record.ID); err == nil && existing != nil {
+			result.reject(i, ImportRejectExists)
+			continue
+		} else if err != nil && !errors.Is(err, lottery.ErrNotFound) {
+			result.reject(i, ImportRejectRead)
+			continue
+		}
+		seen[record.ID] = struct{}{}
+		accepted = append(accepted, acceptedImport{index: i, record: record})
+	}
+	// Nothing accepted: there is no batch to write and no failure to fall back
+	// from. Skipping the empty call keeps a document of rejected records from
+	// opening a transaction that would only be committed empty.
+	if len(accepted) == 0 {
+		return result, 0, true
+	}
+
+	committed := 0
+	for start := 0; start < len(accepted); {
+		end := importBatchChunkEnd(accepted, start)
+		batch := make([]*lottery.LotteryRecord, end-start)
+		for i := start; i < end; i++ {
+			batch[i-start] = &accepted[i].record
+		}
+		if err := writer.SaveBatch(batch); err != nil {
+			if committed == 0 {
+				// Nothing has been stored: the caller replays the whole document,
+				// which also recomputes the rejections before the first accepted
+				// record.
+				return ImportResult{Total: len(records)}, 0, false
+			}
+			return importBatchCommittedPrefix(result, accepted[start].index, committed), accepted[start].index, false
+		}
+		committed = end
+		start = end
+	}
+	result.Imported = len(accepted)
+	return result, 0, true
+}
+
+// importBatchCommittedPrefix keeps only the accounting for the document prefix
+// that earlier chunks committed. The caller replays the rest; what it replays
+// includes the rejected records in the uncommitted suffix, because a failed
+// write changes whether a later copy of that id is "existing" or must be
+// attempted again.
+//
+// The merge is exact because accepted records are stored in document order:
+// every accepted record before startIndex is in a successful chunk, and every
+// rejection before startIndex was decided against a database state the
+// sequential path would have seen at that point.
+func importBatchCommittedPrefix(prefix ImportResult, startIndex, committed int) ImportResult {
+	result := ImportResult{Total: prefix.Total, Imported: committed}
+	for i, rejection := range prefix.Rejections {
+		if rejection.Index >= startIndex {
+			break
+		}
+		result.Rejected = append(result.Rejected, prefix.Rejected[i])
+		result.Rejections = append(result.Rejections, rejection)
+	}
+	return result
+}
+
+// importBatchChunkEnd returns the exclusive end of the chunk starting at start:
+// at most importBatchChunkSize accepted records and at most
+// importBatchChunkIndexBytes estimated FTS text. A record larger than the byte
+// budget on its own still forms a one-record chunk, because a record cannot be
+// split across transactions.
+func importBatchChunkEnd(accepted []acceptedImport, start int) int {
+	end := start + 1
+	indexBytes := importBatchIndexBytes(&accepted[start].record)
+	for end < len(accepted) && end-start < importBatchChunkSize {
+		size := importBatchIndexBytes(&accepted[end].record)
+		if indexBytes+size > importBatchChunkIndexBytes {
+			break
+		}
+		indexBytes += size
+		end++
+	}
+	return end
+}
+
+// importBatchIndexBytes estimates the text the FTS5 trigram triggers tokenize
+// for record: the id, seed, participants and winners columns, plus room for the
+// JSON array punctuation. It errs high, which is the safe direction for a
+// write-lock bound.
+func importBatchIndexBytes(record *lottery.LotteryRecord) int {
+	n := len(record.ID) + len(record.Seed)
+	for _, participant := range record.Participants {
+		n += len(participant) + 3
+	}
+	for _, winner := range record.Winners {
+		n += len(winner) + 3
+	}
+	return n
 }

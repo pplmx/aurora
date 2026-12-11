@@ -190,6 +190,37 @@ func (r *LotteryRepository) Save(record *lottery.LotteryRecord) error {
 	return tx.Commit()
 }
 
+// SaveBatch stores records in one transaction. It is the optional batch path
+// lotteryapp.ImportRecords probes for; Save and the SQL it issues are unchanged.
+//
+// A repository scoped to a caller transaction with WithTx writes through that
+// executor and leaves commit/rollback to the enclosing WithTransaction. A
+// pool-backed repository opens one transaction for the whole batch and rolls it
+// back on the first write error, so a caller can safely replay the document on
+// the per-record path when this returns an error.
+func (r *LotteryRepository) SaveBatch(records []*lottery.LotteryRecord) error {
+	if r.exec != nil {
+		for _, record := range records {
+			if err := saveLotteryRecord(r.exec, record); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	for _, record := range records {
+		if err := saveLotteryRecord(tx, record); err != nil {
+			_ = tx.Rollback()
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 func saveLotteryRecord(exec lotteryExec, record *lottery.LotteryRecord) error {
 	participantsJSON := arrayToJSON(record.Participants)
 	winnersJSON := arrayToJSON(record.Winners)
