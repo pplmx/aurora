@@ -194,7 +194,8 @@ just race
 - **FTS 写放大未单独基准**：每条记录多一份索引文本与触发器维护；批量 import
   的代价仍列为后续项（[risk-register.md](risk-register.md) R14）。
 - **全量桌面 race 未在本轮重跑**：本轮只改根模块存储层；阶段 5 的窗口 race
-  仍有效，发布前应再跑 `just desktop-race`。
+  仍有效。**阶段 7 已补跑全量 desktop-race（nativeui 978.8s，exit 0）**，见
+  [phase7-iteration.md](phase7-iteration.md) 第 5 节。
 - **形式化模型与实现漂移**：模型是手工抽象；改额度原语或 `VerifyIntegrity`
   时必须同步模型与映射表。
 - **B003/B048/B099**：阶段 5 已补回归，不再是缺口；B111 已更正为直接回归。

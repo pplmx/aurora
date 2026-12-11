@@ -99,6 +99,12 @@
 |  I19 | 记录 ID = f(seed, output)，verify 重算而非信任 JSON | `lottery/entity.go`、`lotteryapp`             | 属性                           |
 |  I20 | VRF 证明绑定 (pk, message, output)；换任一者失败    | `lottery/vrf.go`                              | 属性 + 旧版本反例              |
 
+**阶段 6/7 后的状态（追加，不改变阶段 1 时点结论）：** I3（额度）与 I14（篡改检测）
+已由 `Allowance.tla` / `Integrity.tla` 模型证明；I18（审计 outbox）由 `Outbox.tla`
+证明无幻影/无重复/已捕获不丢与条件 liveness，并暴露提交后崩溃窗口（R15）；
+I21–I23（搜索与 LIKE 等价、FTS 索引一致性、迁移/自举 schema 等价）是阶段 6 新识别
+的不变量。完整 I1–I23 状态见 [phase7-iteration.md](phase7-iteration.md) 第 6 节。
+
 ## 5. 反例复现记录
 
 两次复现都在 `git worktree` 中完成，未触碰主工作区；修复提交的父版本缺乏新测试，
