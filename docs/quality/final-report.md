@@ -1,42 +1,42 @@
-# 最终报告：四目标分阶段交付（含阶段 14 迭代）
+# 最终报告：四目标分阶段交付（含阶段 15 迭代）
 
 **首版日期：** 2026-12-11  
-**本轮更新：** 2026-12-11（阶段 14）  
+**本轮更新：** 2026-12-12（阶段 15）  
 **起始基线：** `44aba9f6`（`v2.0.0-6`）  
 **提交状态：** 全部本地提交、未推送；清单见第 8 节  
 **阶段报告：** [0 基线](phase0-baseline.md) · [1 属性](phase1-properties.md) · [2 重构](phase2-refactor.md) · [3 提速](phase3-performance.md) · [4 形式化](phase4-formal.md)  
-**迭代报告：** [5](phase5-iteration.md) · [6](phase6-iteration.md) · [6 形式化](phase6-formal.md) · [7](phase7-iteration.md) · [7 形式化](phase7-formal.md) · [7 属性](phase7-properties.md) · [7 导入](phase7-import.md) · [8](phase8-iteration.md) · [8 导入批处理](phase8-import-batch.md) · [8 属性](phase8-properties.md) · [8 死代码](phase8-deadcode.md) · [9](phase9-iteration.md) · [9 并行导入](phase9-import-parallel.md) · [9 属性](phase9-properties.md) · [9 R15 设计](phase9-audit-window.md) · [10](phase10-iteration.md) · [10 形式化](phase10-formal.md) · [10 属性](phase10-properties.md) · [10 FTS 原型](phase10-fts-bulk.md) · [11](phase11-iteration.md) · [11 FTS 落地](phase11-fts-bulk-impl.md) · [11 属性](phase11-properties.md) · [11 形式化](phase11-formal.md) · [12](phase12-iteration.md) · [12 审计原子](phase12-audit-atomic.md) · [12 属性](phase12-properties.md) · [12 I18 模型](phase12-formal-audit.md) · [12 FTS 极值](phase12-fts-extreme.md) · [13](phase13-iteration.md) · [13 create 审计](phase13-create-audit.md) · [13 FTS 扩展](phase13-fts-scale.md) · [13 SSRF 模型](phase13-formal-ssrf.md) · [14](phase14-iteration.md) · [14 搜索/索引模型](phase14-formal-search.md) · [14 207k 复测](phase14-fts-207k.md) · [14 包装体收敛](phase14-shrink.md)  
+**迭代报告：** [5](phase5-iteration.md) · [6](phase6-iteration.md) · [6 形式化](phase6-formal.md) · [7](phase7-iteration.md) · [7 形式化](phase7-formal.md) · [7 属性](phase7-properties.md) · [7 导入](phase7-import.md) · [8](phase8-iteration.md) · [8 导入批处理](phase8-import-batch.md) · [8 属性](phase8-properties.md) · [8 死代码](phase8-deadcode.md) · [9](phase9-iteration.md) · [9 并行导入](phase9-import-parallel.md) · [9 属性](phase9-properties.md) · [9 R15 设计](phase9-audit-window.md) · [10](phase10-iteration.md) · [10 形式化](phase10-formal.md) · [10 属性](phase10-properties.md) · [10 FTS 原型](phase10-fts-bulk.md) · [11](phase11-iteration.md) · [11 FTS 落地](phase11-fts-bulk-impl.md) · [11 属性](phase11-properties.md) · [11 形式化](phase11-formal.md) · [12](phase12-iteration.md) · [12 审计原子](phase12-audit-atomic.md) · [12 属性](phase12-properties.md) · [12 I18 模型](phase12-formal-audit.md) · [12 FTS 极值](phase12-fts-extreme.md) · [13](phase13-iteration.md) · [13 create 审计](phase13-create-audit.md) · [13 FTS 扩展](phase13-fts-scale.md) · [13 SSRF 模型](phase13-formal-ssrf.md) · [14](phase14-iteration.md) · [14 搜索/索引模型](phase14-formal-search.md) · [14 207k 复测](phase14-fts-207k.md) · [14 包装体收敛](phase14-shrink.md) · [15](phase15-iteration.md) · [15 I19/I24 模型](phase15-formal-import-id.md) · [15 schema 等价](phase15-schema.md)  
 **风险与回滚：** [risk-register.md](risk-register.md)
 
 ## 0. 结论
 
-按 `阶段 0 → … → 14` 推进，每阶段先过门禁再进入下一阶段。最终：**60/60 条
-高风险历史 Bug 都有直接属性测试 + 回归（0 豁免）；CreateToken 与 7 个 token
-写操作都有事务内审计；I1–I24 全部有模型/属性/回归状态，14 个 TLA+ 模型在模型层
-证明 20 条；100x 在“投票结果”和 100k 行搜索上达成（127–859x）；10k 导入从
-7.34s 降到 1.34s（约 5.5x），207k 压缩极值 69.9s→18.5s（3.77x）；“删减约一半
-代码”未达成，证据已更新（总代码 160,212 行中生产 50,846 行），没有用删功能、
-删测试或伪造数据凑目标。**
+按 `阶段 0 → … → 15` 推进，每阶段先过门禁再进入下一阶段。最终：**60/60 条
+高风险历史 Bug 都有直接属性测试 + 回归（0 豁免）；8 个 token 写操作（含
+CreateToken）都有事务内审计；I1–I24 全部有证明/覆盖，16 个 TLA+ 模型证明 22
+条、1 条属性（I20 密码学）、1 条结构不变量（I23 schema 等价）；100x 在“投票
+结果”和 100k 行搜索上达成（127–859x）；10k 导入从 7.34s 降到 1.34s（约 5.5x），
+207k 压缩极值 69.9s→18.5s（3.77x）；“删减约一半代码”未达成，证据已更新（总代码
+160,946 行中生产 50,846 行），没有用删功能、删测试或伪造数据凑目标。**
 
 ## 1. 硬约束审计
 
-| 约束                                                               | 执行情况                                                                                                                                                                                                      | 证据                                                        |
-| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| 1. 不同时并行四个激进目标，按阶段过门禁                            | 阶段 0–5 串行；阶段 6–14 按任务拆分搜索、形式化、属性、基准、导入优化、审计事务化、演练与收敛，各自测试/基准后再合并                                                                                          | 各阶段报告第 1/6 节                                         |
-| 2. 不删除/弱化测试、断言、校验、权限、审计、错误处理换速度或代码量 | 覆盖存活行为的测试全部保留；删除仅限与被删死代码绑定的自测（阶段 2）；阶段 6–14 只新增测试/索引/批处理/并行预检/批量索引/事务审计，NUL 重检、回退重放与审计捕获都是**加**校验                                 | [phase2-refactor.md](phase2-refactor.md)；全量门槛          |
-| 3. 不伪造基准、不跳过失败测试、不隐藏反例、不把未验证说成已验证    | 基准保留原始值、数据集规模与 load；未跳过测试（仅平台能力不可用的 conditional skip 记录在案）；历史反例在父版本复现；形式化未覆盖项逐条标注；10k 搜索未达 100x、导入 5.5x/207k 3.77x、fallback 窗口均如实写出 | 阶段 0/1/3–14 报告；`just verify` / `just race`             |
-| 4. 重构/提速/测试/证明不混在同一提交                               | 每个逻辑单元独立提交：基线工具、属性测试、删除、优化、形式化、搜索索引、导入/审计基础设施/行为切换、模型更新、包装体收敛分别独立                                                                              | 第 8 节提交表                                               |
-| 5. 100x/删一半是方向性目标，达不到给证据                           | 100x 限定路径达成并给出数据集边界；删一半给出 0.80% 实际值、净增行数与“一半总代码超过全部生产代码”的阻塞证据                                                                                                  | 第 2、5 节；[phase14-iteration.md](phase14-iteration.md) §5 |
-| 6. 先建基线再改代码                                                | 阶段 0 先建基线；搜索先写 LIKE oracle；导入先测→批处理→并行预检→FTS 原型→实现→极值→块内优化→207k；审计先设计→实现→模型更新；Search/Index 模型以 D1 为反例                                                     | [phase0-baseline.md](phase0-baseline.md)；phase7-import     |
+| 约束                                                               | 执行情况                                                                                                                                                                                                                    | 证据                                                        |
+| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| 1. 不同时并行四个激进目标，按阶段过门禁                            | 阶段 0–5 串行；阶段 6–15 按任务拆分搜索、形式化、属性、基准、导入优化、审计事务化、演练、schema 等价，各自测试/基准后再合并                                                                                                 | 各阶段报告第 1/6 节                                         |
+| 2. 不删除/弱化测试、断言、校验、权限、审计、错误处理换速度或代码量 | 覆盖存活行为的测试全部保留；删除仅限与被删死代码绑定的自测（阶段 2）；阶段 6–15 只新增测试/索引/批处理/事务审计，NUL 重检、回退重放与审计捕获都是**加**校验                                                                 | [phase2-refactor.md](phase2-refactor.md)；全量门槛          |
+| 3. 不伪造基准、不跳过失败测试、不隐藏反例、不把未验证说成已验证    | 基准保留原始值、数据集规模与 load；未跳过测试（仅平台能力不可用的 conditional skip 记录在案）；历史反例在父版本复现；形式化未覆盖项逐条标注；10k 搜索未达 100x、导入 5.5x/207k 3.77x、fallback 窗口、I23 口径边界均如实写出 | 阶段 0/1/3–15 报告；`just verify` / `just race`             |
+| 4. 重构/提速/测试/证明不混在同一提交                               | 每个逻辑单元独立提交：基线工具、属性测试、删除、优化、形式化、搜索索引、导入/审计基础设施/行为切换、模型更新、包装体收敛、schema 测试分别独立                                                                               | 第 8 节提交表                                               |
+| 5. 100x/删一半是方向性目标，达不到给证据                           | 100x 限定路径达成并给出数据集边界；删一半给出 0.80% 实际值、净增行数与“一半总代码超过全部生产代码”的阻塞证据                                                                                                                | 第 2、5 节；[phase15-iteration.md](phase15-iteration.md) §5 |
+| 6. 先建基线再改代码                                                | 阶段 0 先建基线；搜索先写 LIKE oracle；导入先测→优化→极值；审计先设计→实现→模型更新；Search/Index/RecordID/Import 模型以真实缺陷/路径为反例                                                                                 | [phase0-baseline.md](phase0-baseline.md)；phase7-import     |
 
 ## 2. 四目标达成度
 
-| 目标       | 方向性目标              | 实际达成                                                                                                                                                                                                                                                                                                                                  | 证据                                                                                                                                                                                                                                                                                                                                                                                                    | 状态                         |
-| ---------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
-| 极限提速   | 100x                    | 投票结果 API **107x** / 仓库 **369x**；抽奖选择 **2.30x**；搜索 100k 行 lottery **225x**、token **259x**、NFT **127x**、oracle **295x**、sessions **224x**、candidates **268x**、voters **163x**（三字词 383–859x）。10k 搜索仅 6–79x；10k 导入 7.34s → **1.34s（约 5.5x）**；207k 导入 **69.9s → 18.5s（3.77x）**；72k 11.2s；均如实记录 | [phase3-performance.md](phase3-performance.md) · [phase6-iteration.md](phase6-iteration.md) §3 · [phase11-fts-bulk-impl.md](phase11-fts-bulk-impl.md) · [phase13-fts-scale.md](phase13-fts-scale.md) · [phase14-fts-207k.md](phase14-fts-207k.md)                                                                                                                                                       | **达成（限定路径）**         |
-| 极简重构   | 删减约一半              | 阶段 2 删除 1,355 行（生产 393 = 0.80%）；阶段 14 收敛 6 个包装体，生产 **50,890 → 50,846（−44）**；当前生产 50,846 行、测试 109,366 行、总 Go 160,212 行。删除一半总代码（80,106）仍超过全部生产代码；可评审删除上限约 61 行，删一半只能删功能                                                                                           | [phase2-refactor.md](phase2-refactor.md) · [phase8-deadcode.md](phase8-deadcode.md) · [phase14-shrink.md](phase14-shrink.md) · `git diff --numstat`                                                                                                                                                                                                                                                     | **未达成（有阻塞证据）**     |
-| 属性测试   | 历史 Bug 逐个转属性测试 | 60 条高风险 Bug **全部有直接属性测试 + 回归**：**60 属性 / 0 回归 / 0 豁免 / 0 间接**；`properties/` 41 个测试函数，另有 43 个包级属性测试函数；2 个历史反例在父版本复现失败；阶段 13 修复了 zero-address 属性的生成碰撞偶发                                                                                                              | [phase1-bug-map.md](phase1-bug-map.md) · [phase12-properties.md](phase12-properties.md) · [phase13-iteration.md](phase13-iteration.md) §1                                                                                                                                                                                                                                                               | **达成（60/60）**            |
-| 形式化验证 | 核心不变量证明或反例    | **14 个 TLA+ 模型**（Token/Nonce/Voting/Ledger/NFT/Allowance/Integrity/Outbox/Backup/Create/Oracle/SSRF/Index/Search）。I1–I24 中 **20 条模型证明（抽象）**、3 条属性覆盖（I19/I20/I24）、1 条回归覆盖（I23）；Index 模型精确复现 D1 反例、Search 证明重检/短词/密集回退缺一不可；所有削弱变体被 TLC 抓到                                 | [phase4-formal.md](phase4-formal.md) · [phase6-formal.md](phase6-formal.md) · [phase7-formal.md](phase7-formal.md) · [phase10-formal.md](phase10-formal.md) · [phase11-formal.md](phase11-formal.md) · [phase12-formal-audit.md](phase12-formal-audit.md) · [phase13-formal-ssrf.md](phase13-formal-ssrf.md) · [phase14-formal-search.md](phase14-formal-search.md) · [formal/](../../formal/README.md) | **达成（核心范围，模型层）** |
+| 目标       | 方向性目标              | 实际达成                                                                                                                                                                                                                                                                                                                       | 证据                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | 状态                         |
+| ---------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| 极限提速   | 100x                    | 投票结果 API **107x** / 仓库 **369x**；抽奖选择 **2.30x**；搜索 100k 行 lottery **225x**、token **259x**、NFT **127x**、oracle **295x**、sessions **224x**、candidates **268x**、voters **163x**（三字词 383–859x）。10k 搜索仅 6–79x；10k 导入 7.34s → **1.34s（约 5.5x）**；207k 导入 **69.9s → 18.5s（3.77x）**，均如实记录 | [phase3-performance.md](phase3-performance.md) · [phase6-iteration.md](phase6-iteration.md) §3 · [phase11-fts-bulk-impl.md](phase11-fts-bulk-impl.md) · [phase13-fts-scale.md](phase13-fts-scale.md) · [phase14-fts-207k.md](phase14-fts-207k.md)                                                                                                                                                                                                                                                             | **达成（限定路径）**         |
+| 极简重构   | 删减约一半              | 阶段 2 删除 1,355 行（生产 393 = 0.80%）；阶段 14 收敛 6 个包装体（生产 −44）；当前生产 **50,846** 行、测试 110,100 行、总 Go **160,946** 行。删除一半总代码（80,473）仍超过全部生产代码；可评审删除上限约 61 行，删一半只能删功能                                                                                             | [phase2-refactor.md](phase2-refactor.md) · [phase8-deadcode.md](phase8-deadcode.md) · [phase14-shrink.md](phase14-shrink.md) · `git diff --numstat`                                                                                                                                                                                                                                                                                                                                                           | **未达成（有阻塞证据）**     |
+| 属性测试   | 历史 Bug 逐个转属性测试 | 60 条高风险 Bug **全部有直接属性测试 + 回归**：**60 属性 / 0 回归 / 0 豁免 / 0 间接**；`properties/` 41 个测试函数，另有 43 个包级属性测试函数；2 个历史反例在父版本复现失败；生成碰撞偶发已修复                                                                                                                               | [phase1-bug-map.md](phase1-bug-map.md) · [phase12-properties.md](phase12-properties.md) · [phase13-iteration.md](phase13-iteration.md) §1                                                                                                                                                                                                                                                                                                                                                                     | **达成（60/60）**            |
+| 形式化验证 | 核心不变量证明或反例    | **16 个 TLA+ 模型**（Token/Nonce/Voting/Ledger/NFT/Allowance/Integrity/Outbox/Backup/Create/Oracle/SSRF/Index/Search/RecordID/Import）。I1–I24：**22 条模型证明（抽象）**、**1 条属性覆盖**（I20 VRF 密码学）、**1 条结构不变量测试**（I23 迁移/自举 schema 等价）；所有削弱变体被 TLC 抓到；D1 作为 Index 反例被精确复现      | [phase4-formal.md](phase4-formal.md) · [phase6-formal.md](phase6-formal.md) · [phase7-formal.md](phase7-formal.md) · [phase10-formal.md](phase10-formal.md) · [phase11-formal.md](phase11-formal.md) · [phase12-formal-audit.md](phase12-formal-audit.md) · [phase13-formal-ssrf.md](phase13-formal-ssrf.md) · [phase14-formal-search.md](phase14-formal-search.md) · [phase15-formal-import-id.md](phase15-formal-import-id.md) · [phase15-schema.md](phase15-schema.md) · [formal/](../../formal/README.md) | **达成（核心范围，模型层）** |
 
 ## 3. 阶段摘要与门禁
 
@@ -57,18 +57,19 @@
 | 12 审计  | A2 事务内审计、3 条原豁免属性化、Outbox 两模式、72k FTS 演练、D1 修复     | 通过：R15 默认关闭、60/0/0、11 模型、全量门禁               | [phase12-iteration.md](phase12-iteration.md) §2–4                                                    |
 | 13 扩展  | CreateToken 审计、FTS 块内补索引、SSRF 形式化、生成属性修复               | 通过：R17 关闭、72k 1.66x、12 模型、全量门禁                | [phase13-iteration.md](phase13-iteration.md) §2–6                                                    |
 | 14 收敛  | Index/Search 模型、207k 复测、6 包装体收敛                                | 通过：14 模型、207k 3.77x、生产 −44 行、全量门禁            | [phase14-iteration.md](phase14-iteration.md) §2–6                                                    |
+| 15 收口  | I19/I24 模型、I23 schema 等价结构测试                                     | 通过：16 模型、22/1/1 覆盖、schema 116 对象全等、全量门禁   | [phase15-iteration.md](phase15-iteration.md) §2–6                                                    |
 
-## 4. 最终门槛（阶段 14 复跑）
+## 4. 最终门槛（阶段 15 复跑）
 
 | 检查                                         | 结果                                                                                                           |
 | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `just verify`（check/test/lint/覆盖率/桌面） | **通过**，退出码 0，2m36s                                                                                      |
-| 根 `just race`                               | **通过**，退出码 0，2m57s（properties race 172.9s）                                                            |
-| 全量桌面 race                                | **通过**：`GOMAXPROCS=4 just desktop-race`，nativeui 966.0s、deskapp 13.7s，40m timeout，退出码 0              |
-| 属性套件                                     | `properties/` 41 个函数通过；搜索 helper/既有 LIKE oracle 测试全绿；定向 race 通过                             |
-| 搜索语义                                     | I21 Search 模型 + 存储层 LIKE oracle 属性逐项一致；NUL 回归通过                                                |
+| `just verify`（check/test/lint/覆盖率/桌面） | **通过**，退出码 0，2m35s                                                                                      |
+| 根 `just race`                               | **通过**，退出码 0，2m50s（properties race 166.2s）                                                            |
+| 全量桌面 race                                | 本轮无生产代码改动；阶段 14 的 nativeui 966.0s 结果仍适用                                                      |
+| 属性套件                                     | `properties/` 41 个函数通过；60/60 高风险 Bug 有属性 + 回归                                                    |
+| schema 等价                                  | 迁移 vs 自举 116 个共有对象 DDL 全等；FTS 63 对象；up/down/up 与自举→迁移幂等；变异被抓                        |
 | 迁移                                         | 000011/000012 up/down/up；自举库接受；000009/000010 既有回滚测试同步通过                                       |
-| 形式化                                       | `TLA2TOOLS=/tmp/tla2tools.jar just formal`：**14 个模型** `Model checking completed. No error has been found.` |
+| 形式化                                       | `TLA2TOOLS=/tmp/tla2tools.jar just formal`：**16 个模型** `Model checking completed. No error has been found.` |
 | 审计原子性                                   | 8 个 token 写操作（含 Create）默认装配 1 events/0 pending/0 Publish；fallback 保留                             |
 | 导入基准                                     | 10k 1.339s；72k 11.2s；207k 18.5s；真实 64MiB 上限 59.5k 9.8s                                                  |
 | 覆盖率底线                                   | 根 13 包 ≥80%；桌面 deskapp 86.2% / nativeui 95.6% ≥70%                                                        |
@@ -79,14 +80,14 @@
 
 ### 5.1 删减约一半代码（未达成）
 
-- 当前 Go 代码 160,212 行 = 生产 50,846 + 测试 109,366（阶段 0 基线生产
-  49,665 行，净 +1,181）；删除“一半代码”需要 80,106 行，**超过全部生产代码**。
+- 当前 Go 代码 160,946 行 = 生产 50,846 + 测试 110,100（阶段 0 基线生产
+  49,665 行，净 +1,181）；删除“一半代码”需要 80,473 行，**超过全部生产代码**。
   即使只按生产代码算，也需删除 ~25k 行。
 - 有证据的可删除死代码（阶段 0 + 阶段 2）上限约 393 行已删；阶段 14 又收敛
-  6 个包装体（生产 −44 行）。阶段 8 复审剩余可评审上限约 61 行（50 行
-  test-only 导出 + lottery 包装体 11 行），不改写 repocheck 守卫则无法继续删。
-- 达到 50% 只能删除表示层、模块或功能，属于产品决策，与“不破坏现有功能”冲突。
-  阶段 2 报告第 6 节给出逐类行数与不可删原因。
+  6 个包装体（−44 行）。阶段 8 复审剩余可评审上限约 61 行（50 行 test-only
+  导出 + lottery 包装体 11 行），不改写 repocheck 守卫则无法继续删。
+- 达到 50% 只能删除表示层、模块或功能，属于产品决策，与“不破坏现有功能”
+  冲突。阶段 2 报告第 6 节给出逐类行数与不可删原因。
 
 ### 5.2 全系统 100x（未达成，已限定路径与数据集）
 
@@ -101,17 +102,18 @@
 
 ### 5.3 其他明确未覆盖
 
-- **fallback 审计窗口**：默认装配 A2 已关闭 R15；非事务总线/旧 pending 的
-  commit→publish 窗口仍在（I18 模型两模式明确）。
-- **FTS WithTx/回填（R18）**：WithTx 仍逐条（72k 约 20s、持锁 >5s）；打开时
-  旧库整表回填 2.5–4.5s 持写锁；多写者/断电未测。
-- **并发同 id（R16/R20）**：非串行；5s busy 仍可能（6 次中 1 次）但回退 0 孤儿；
-  last-writer-wins；并发同 id 替换使库膨胀（72k 137→182MiB、207k 91→112MiB），
+- **I20 VRF 密码学**：真实 Ed25519/VRF 常数与证明绑定无法在 TLA+ 建模；由
+  属性测试 + 历史反例（ISS-096）覆盖。
+- **I23 口径边界（R21）**：6 个读路径分页索引只在仓储打开时创建（000012 之后
+  加入），迁移-only 库缺少它们只影响查询计划；结构测试的 allowlist 明确列出。
+- **fallback 审计窗口**：默认装配 A2 已关闭 R15；非事务总线/旧 pending 保留旧
+  窗口（I18 模型两模式明确）。
+- **FTS WithTx/回填/墓碑**：WithTx 仍逐条（72k 约 20s、持锁 >5s）；旧库回填
+  2.5–4.5s 持写锁；并发同 id 替换使库膨胀（72k 137→182MiB、207k 91→112MiB），
   需 VACUUM。
-- **SSRF/Index/Search 模型边界**：DNS rebinding 时序、代理出口、真实 tokenizer/
-  LIKE、rowid 内部、并发、分页未建模；模型是有界抽象，不是 Go 代码机械化证明。
-- **I19/I20/I24 属性项**：I19 纯函数确定性、I20 密码学、I24 批处理/逐条等价，
-  均以属性/对照测试覆盖；I23 schema 等价只有集成回归。
+- **SSRF/Index/Search/RecordID/Import 模型边界**：DNS rebinding 时序、真实
+  tokenizer/LIKE、rowid 内部、并发、分页、SHA-256 截断、JSON/VRF 实现细节未
+  建模；模型是手工抽象，不是 Go 代码机械化证明。
 - **`viper.AutomaticEnv()` 对带点 key 无效**：阶段 0 发现，保留为已知债务。
 - **属性测试非穷举**：默认 100 组/测试；60/60 覆盖是“每个高风险 Bug 至少一个
   属性”，不是形式化穷举。
@@ -120,38 +122,36 @@
 
 风险清单与缓解/回滚以 [risk-register.md](risk-register.md) 为准，摘要：
 
-| 项                         | 影响                                                          | 处理建议                                               |
-| -------------------------- | ------------------------------------------------------------- | ------------------------------------------------------ |
-| fallback 审计窗口          | 非事务装配/旧 pending 仍可能在提交后丢审计                    | 默认装配已用 A2；fallback 保留为设计边界               |
-| FTS WithTx/打开回填        | WithTx 20s+ 持锁；旧库回填 2.5–4.5s 持锁，可能与 5s busy 竞争 | 设计为逐条/一次性升级成本；多写者演练后续              |
-| 并发同 id 替换             | 非串行、5s busy 回退、last-writer-wins；FTS 墓碑使库膨胀      | D1 已修；需要时 VACUUM；不承诺并发序列化（R16/R20）    |
-| 共享机器 load 波动         | 基准绝对值漂移；关键优化已用配对/三次中位数                   | 在稳定机器复跑；保留 load/原始值                       |
-| 密集词回退                 | 常见词搜索多 0.2–0.5ms；207k 全命中无收益                     | 已量化；是否引入索引统计另行评审                       |
-| 迁移 000009 重建 claims 表 | 大库迁移需要额外磁盘/时间                                     | 升级前 `aurora backup create/verify`；在副本上演练     |
-| 形式化模型与实现漂移       | 模型证明不自动约束代码                                        | 改核心状态机/额度/校验/outbox/备份/SSRF/搜索时同步模型 |
-| 10k 搜索未达 100x          | 小数据集收益有限                                              | 不承诺通用 100x；按数据集规模报告                      |
+| 项                         | 影响                                              | 处理建议                                                |
+| -------------------------- | ------------------------------------------------- | ------------------------------------------------------- |
+| fallback 审计窗口          | 非事务装配/旧 pending 仍可能在提交后丢审计        | 默认装配已用 A2；fallback 保留为设计边界                |
+| FTS WithTx/回填/墓碑       | WithTx 20s+ 持锁；旧库回填 2.5–4.5s；并发替换膨胀 | 设计取舍；需要时 VACUUM；多写者演练后续                 |
+| 并发同 id 替换             | 非串行、5s busy 回退、last-writer-wins            | D1 已修；不承诺并发序列化（R16/R20）                    |
+| I23 迁移-only 索引缺失     | 6 个分页索引只在仓储打开时存在                    | 影响查询计划；仓储打开会补齐（R21）                     |
+| 共享机器 load 波动         | 基准绝对值漂移；关键优化已用配对/三次中位数       | 在稳定机器复跑；保留 load/原始值                        |
+| 迁移 000009 重建 claims 表 | 大库迁移需要额外磁盘/时间                         | 升级前 `aurora backup create/verify`；在副本上演练      |
+| 形式化模型与实现漂移       | 模型证明不自动约束代码                            | 改核心状态机/额度/校验/outbox/备份/SSRF/搜索/导入时同步 |
+| 10k 搜索未达 100x          | 小数据集收益有限                                  | 不承诺通用 100x；按数据集规模报告                       |
 
 ## 7. 下一步建议
 
-1. **FTS WithTx/回填**：按 [phase14-fts-207k.md](phase14-fts-207k.md) 的边界，
-   评估 WithTx 批量接口或迁移期回填的并发控制；当前为设计取舍。
-2. **FTS 墓碑/VACUUM**：并发同 id 替换后的库膨胀需要可选维护入口；先量化
-   VACUUM 成本再决定自动化。
-3. **稳定基准**：专用机器上重跑 `just bench` 三次，更新阶段 3/6/11/13/14 表格。
+1. **稳定基准**：专用机器上重跑 `just bench` 三次，更新阶段 3/6/11/13/14 表格。
+2. **FTS 维护入口**：按需评估 VACUUM/optimize 的自动化与成本；当前只记录 R20。
+3. **FTS WithTx/回填并发**：按 [phase14-fts-207k.md](phase14-fts-207k.md) 的
+   边界，评估批量接口或回填并发控制；当前为设计取舍。
 4. **已知债务**：评审 `viper.AutomaticEnv()` 的无效调用（删除或补
    `SetEnvKeyReplacer` 并更新文档）。
-5. **形式化**：I19/I20/I24 已明确为属性覆盖；如后续引入真实密码学/分页/并发
-   变更，再评估是否建模。
+5. **不可达目标**：删一半代码与全系统 100x 已有阻塞证据（第 5 节），不再以
+   删功能/删测试或伪造基准的方式推进。
 
 ## 8. 提交清单（本地，未推送）
 
-阶段 0–13 的提交见 `git log 44aba9f6..7047cbd1`；阶段 14 新增：
+阶段 0–14 的提交见 `git log 44aba9f6..f7904bc5`；阶段 15 新增：
 
-| 提交       | 内容                                                        |
-| ---------- | ----------------------------------------------------------- |
-| `2f55d479` | 6 个 ListMatching 包装体收敛（生产 −44 行）+ phase14-shrink |
-| `570027e1` | Index.tla/Search.tla（I21/I22，第 13/14 个模型）+ 报告      |
-| `4ac104c9` | 207k FTS 复测报告                                           |
-| 本文件等   | 阶段 14 迭代报告、最终报告/风险表更新                       |
+| 提交       | 内容                                                      |
+| ---------- | --------------------------------------------------------- |
+| `50449be2` | I23 schema 等价结构测试 + phase15-schema 报告             |
+| `6be42686` | RecordID.tla/Import.tla（I19/I24，第 15/16 个模型）+ 报告 |
+| 本文件等   | 阶段 15 迭代报告、最终报告/风险表更新                     |
 
 全部提交在 `main` 上、各自可独立回滚；按仓库约定不执行 `git push`。
