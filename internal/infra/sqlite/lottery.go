@@ -280,10 +280,11 @@ const (
 	// semantics identical.
 	ftsBulkMinRecords = 16
 
-	// ftsBulkDeleteIDsPerStatement bounds the ids in one DELETE ... IN (...) so
-	// a SaveBatch larger than the import chunk stays well below SQLite's
-	// host-parameter limit.
-	ftsBulkDeleteIDsPerStatement = 400
+	// ftsBulkIDsPerStatement bounds the ids or rowids in one IN (...) so a
+	// SaveBatch larger than the import chunk stays well below SQLite's
+	// host-parameter limit. The replaced-row cleanup and the chunk-local index
+	// write use it.
+	ftsBulkIDsPerStatement = 400
 )
 
 // The statements saveLotteryRecord issues. The bulk writer prepares the same
@@ -314,22 +315,30 @@ const (
 //  3. Insert the records and their VRF keys with prepared statements, in slice
 //     order, exactly as saveLotteryRecord does.
 //  4. Delete the index rows that now share a rowid with a row written in step
-//  3. A rowid freed by an earlier DELETE is reused by the next insert, and
-//     the per-record write path can leave a stale index row at that rowid
-//     (REPLACE's implicit delete does not fire the delete trigger). The trigger
-//     path overwrites such a row; the backfill below would skip it and keep the
-//     old text, so the bulk path clears it first.
-//  5. Fill in the index for every base row that has no index row yet. With the
-//     triggers dropped, those are the rows just written (plus anything a
-//     previous failure left unindexed, which ensureSearchIndex would also
-//     repair).
+//  3. A rowid freed by an earlier DELETE is reused by the next insert, and an
+//     older database can carry a stale index row at that rowid (REPLACE's
+//     implicit delete does not fire the delete trigger when recursive triggers
+//     are off; current per-record writes clear the id's row first, but legacy
+//     leftovers remain). The trigger path overwrites such a row; the chunk-local
+//     index write below would hit it as a duplicate, so the bulk path clears it
+//     first.
+//  5. Fill in the index for the rows just written: resolve this chunk's ids to
+//     their current base rowids and insert the SQL LOWER projection for exactly
+//     those rowids. Only the chunk's rows can be missing here: the repository
+//     indexed every pre-existing row when it opened (and the triggers kept it
+//     current), while the two deletes above removed the index rows the chunk
+//     replaced. The previous statement backfilled with
+//     `rowid NOT IN (SELECT rowid FROM lottery_records_fts)`, which read the
+//     whole index once per chunk; the 72k stress spent a growing share of each
+//     chunk's lock there. The chunk-local statements are bounded by the chunk,
+//     so their cost does not grow with the rows imported before it.
 //  6. Recreate the triggers so the schema after the commit is the one the
 //     migration and ensureSearchIndex install.
 //
 // Every statement runs on tx, so a failure at any step rolls back the data and
 // the DDL together and leaves the caller's previous state intact.
 func bulkSaveLotteryRecords(tx *sql.Tx, records []*lottery.LotteryRecord) error {
-	createTriggers, backfill := lotteryFTSMaintenanceStatements()
+	createTriggers := lotteryFTSTriggerStatements()
 
 	for _, statement := range lotteryFTSTriggerDropStatements() {
 		if _, err := tx.Exec(statement); err != nil {
@@ -345,7 +354,7 @@ func bulkSaveLotteryRecords(tx *sql.Tx, records []*lottery.LotteryRecord) error 
 	if err := deleteLotteryFTSRowsForRecords(tx, records); err != nil {
 		return fmt.Errorf("clear reused lottery index rowids: %w", err)
 	}
-	if _, err := tx.Exec(backfill); err != nil {
+	if err := indexLotteryBatch(tx, records); err != nil {
 		return fmt.Errorf("index lottery batch: %w", err)
 	}
 	for _, statement := range createTriggers {
@@ -364,21 +373,110 @@ func bulkSaveLotteryRecords(tx *sql.Tx, records []*lottery.LotteryRecord) error 
 // it as well.
 func deleteLotteryFTSRowsForRecords(tx *sql.Tx, records []*lottery.LotteryRecord) error {
 	index := lotterySearch.index
-	for start := 0; start < len(records); start += ftsBulkDeleteIDsPerStatement {
-		end := start + ftsBulkDeleteIDsPerStatement
-		if end > len(records) {
-			end = len(records)
-		}
+	for start := 0; start < len(records); start += ftsBulkIDsPerStatement {
+		end := min(start+ftsBulkIDsPerStatement, len(records))
 		chunk := records[start:end]
-		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
 		args := make([]any, len(chunk))
 		for i, record := range chunk {
 			args[i] = record.ID
 		}
 		query := fmt.Sprintf(`DELETE FROM %s WHERE rowid IN (
-			SELECT rowid FROM %s WHERE id IN (%s))`, index.name(), index.base, placeholders)
+			SELECT rowid FROM %s WHERE id IN (%s))`,
+			index.name(), index.base, bulkPlaceholders(len(chunk)))
 		if _, err := tx.Exec(query, args...); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// bulkPlaceholders builds the "?,?,..." list for one bounded IN (...) clause.
+func bulkPlaceholders(n int) string {
+	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
+}
+
+// indexLotteryBatch fills the index rows of the chunk that was just written.
+// It resolves the chunk's ids to their current base rowids and inserts the
+// trigger's SQL LOWER projection for exactly those rowids, in statements bounded
+// by ftsBulkIDsPerStatement. deleteLotteryFTSRowsForRecords has already removed
+// any index row attached to a chunk rowid (replaced ids and reused rowids), so
+// the plain INSERT can neither duplicate nor collide: rowids are unique while
+// ids are not (a repeated id resolves to the one base row it ended up in).
+//
+// The chunk-local statements replace the former
+// `rowid NOT IN (SELECT rowid FROM lottery_records_fts)` backfill, which had to
+// walk the whole index once per chunk: an import of N rows paid
+// O(chunks x already indexed rows) for the backfill alone. Resolving rowids
+// first, rather than selecting the text by `id IN (...)` directly, keeps the
+// index write keyed by the rowid the triggers themselves use.
+func indexLotteryBatch(tx *sql.Tx, records []*lottery.LotteryRecord) error {
+	index := lotterySearch.index
+	selectValues := make([]string, len(index.columns))
+	for i, column := range index.columns {
+		selectValues[i] = "lower(" + column + ")"
+	}
+	selectList := strings.Join(selectValues, ", ")
+
+	for start := 0; start < len(records); start += ftsBulkIDsPerStatement {
+		end := min(start+ftsBulkIDsPerStatement, len(records))
+		rowids, err := lotteryChunkRowIDs(tx, index.base, records[start:end])
+		if err != nil {
+			return err
+		}
+		if err := insertLotteryFTSRowsByRowID(tx, index, selectList, rowids); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// lotteryChunkRowIDs resolves one bounded sub-chunk of ids to the base rowids
+// they occupy after the inserts. Every id exists (insertLotteryRecordBatch just
+// wrote it) and the primary key makes each id resolve to a single row, so a
+// chunk with duplicate ids still yields one rowid per distinct id.
+func lotteryChunkRowIDs(tx *sql.Tx, base string, records []*lottery.LotteryRecord) ([]int64, error) {
+	args := make([]any, len(records))
+	for i, record := range records {
+		args[i] = record.ID
+	}
+	rows, err := tx.Query(fmt.Sprintf(`SELECT rowid FROM %s WHERE id IN (%s)`,
+		base, bulkPlaceholders(len(records))), args...)
+	if err != nil {
+		return nil, fmt.Errorf("resolve lottery chunk rowids: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	rowids := make([]int64, 0, len(records))
+	for rows.Next() {
+		var rowid int64
+		if err := rows.Scan(&rowid); err != nil {
+			return nil, fmt.Errorf("scan lottery chunk rowid: %w", err)
+		}
+		rowids = append(rowids, rowid)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("resolve lottery chunk rowids: %w", err)
+	}
+	return rowids, nil
+}
+
+// insertLotteryFTSRowsByRowID inserts the SQL LOWER projection of the base rows
+// at these rowids. The rowid list is bounded by ftsBulkIDsPerStatement, and an
+// empty list (only possible for an empty chunk) writes nothing.
+func insertLotteryFTSRowsByRowID(tx *sql.Tx, index ftsTable, selectList string, rowids []int64) error {
+	for start := 0; start < len(rowids); start += ftsBulkIDsPerStatement {
+		end := min(start+ftsBulkIDsPerStatement, len(rowids))
+		batch := rowids[start:end]
+		args := make([]any, len(batch))
+		for i, rowid := range batch {
+			args[i] = rowid
+		}
+		query := fmt.Sprintf(`INSERT INTO %s (rowid, %s)
+			SELECT rowid, %s FROM %s WHERE rowid IN (%s)`,
+			index.name(), strings.Join(index.columns, ", "), selectList, index.base,
+			bulkPlaceholders(len(batch)))
+		if _, err := tx.Exec(query, args...); err != nil {
+			return fmt.Errorf("insert lottery index rows: %w", err)
 		}
 	}
 	return nil
@@ -434,22 +532,20 @@ func lotteryFTSTriggerDropStatements() []string {
 	}
 }
 
-// lotteryFTSMaintenanceStatements builds the three CREATE TRIGGER statements
-// and the missing-row index statement with the same text ensureFTSTable
-// (search.go) installs. That helper takes a *sql.DB and cannot run inside the
-// bulk transaction, so the text is reproduced here; the bulk tests compare the
-// committed sqlite_master rows and the search results against a bootstrapped
-// database, so a drift between the two copies fails loudly.
-func lotteryFTSMaintenanceStatements() (createTriggers []string, backfill string) {
+// lotteryFTSTriggerStatements builds the three CREATE TRIGGER statements with
+// the same text ensureFTSTable (search.go) installs. That helper takes a
+// *sql.DB and cannot run inside the bulk transaction, so the text is reproduced
+// here; the bulk tests compare the committed sqlite_master rows and the search
+// results against a bootstrapped database, so a drift between the two copies
+// fails loudly.
+func lotteryFTSTriggerStatements() []string {
 	index := lotterySearch.index
 	columns := strings.Join(index.columns, ", ")
 	newValues := make([]string, len(index.columns))
-	selectValues := make([]string, len(index.columns))
 	for i, column := range index.columns {
 		newValues[i] = "lower(new." + column + ")"
-		selectValues[i] = "lower(" + column + ")"
 	}
-	createTriggers = []string{
+	return []string{
 		fmt.Sprintf(`CREATE TRIGGER IF NOT EXISTS %s_ai AFTER INSERT ON %s BEGIN
 			INSERT INTO %s (rowid, %s)
 			VALUES (new.rowid, %s);
@@ -463,11 +559,6 @@ func lotteryFTSMaintenanceStatements() (createTriggers []string, backfill string
 			VALUES (new.rowid, %s);
 		END`, index.name(), index.base, index.name(), index.name(), columns, strings.Join(newValues, ", ")),
 	}
-	backfill = fmt.Sprintf(`INSERT INTO %s (rowid, %s)
-			SELECT rowid, %s FROM %s
-			WHERE rowid NOT IN (SELECT rowid FROM %s)`, index.name(), columns,
-		strings.Join(selectValues, ", "), index.base, index.name())
-	return createTriggers, backfill
 }
 
 // lotteryRecordInsertArgs encodes one record in insertLotteryRecordSQL's column
