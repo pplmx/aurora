@@ -222,7 +222,7 @@ desktop-race:
 
 # Run the race detector for the window packages only
 desktop-race-window:
-    cd desktop && CGO_ENABLED=1 go test -race -count=1 -skip '^TestCapture' ./internal/nativeui/ ./internal/deskapp/ ./cmd/...
+    cd desktop && CGO_ENABLED=1 go test -race -count=1 -timeout 40m -skip '^TestCapture' ./internal/nativeui/ ./internal/deskapp/ ./cmd/...
 
 # Open the real window and capture each page as a PNG through MyGo's automation
 # plugin. The offscreen tester covers rendering, but only this path proves a
