@@ -362,9 +362,33 @@ func BenchmarkLotteryRepository(b *testing.B) {
 		b.ResetTimer()
 		for range b.N {
 			// A term matching one seed exercises the LIKE path over the page.
-			records, err := repo.ListMatching("seed-0005000", 20, 0)
+			records, err := repo.ListMatching("0005000", 20, 0)
 			if err != nil || len(records) != 1 {
 				b.Fatalf("list matching: %v (rows=%d)", err, len(records))
+			}
+		}
+	})
+	b.Run("ListMatchingDense_10000", func(b *testing.B) {
+		repo := newLotteryRepo(b)
+		seedLottery(b, repo.GetDB(), 10_000)
+		b.ResetTimer()
+		for range b.N {
+			// A term shared by every row exercises the index-to-page join and
+			// the ordering step rather than the early-exit single match.
+			records, err := repo.ListMatching("seed", 20, 0)
+			if err != nil || len(records) != 20 {
+				b.Fatalf("dense list matching: %v (rows=%d)", err, len(records))
+			}
+		}
+	})
+	b.Run("ListMatching_100000", func(b *testing.B) {
+		repo := newLotteryRepo(b)
+		seedLottery(b, repo.GetDB(), 100_000)
+		b.ResetTimer()
+		for range b.N {
+			records, err := repo.ListMatching("0005000", 20, 0)
+			if err != nil || len(records) != 1 {
+				b.Fatalf("large list matching: %v (rows=%d)", err, len(records))
 			}
 		}
 	})
