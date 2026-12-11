@@ -50,6 +50,17 @@ test-coverage:
 bench *ARGS:
     CGO_ENABLED=0 go test ./bench/ -run '^$' -bench . -benchmem {{ARGS}}
 
+# Run the TLA+ model checks. Needs Java 17+ and tla2tools.jar; point
+# TLA2TOOLS at the jar (see formal/README.md for the download URL).
+# TLA+ model checks for the core invariants (set TLA2TOOLS to the jar).
+formal:
+    @test -n "$TLA2TOOLS" || { echo "set TLA2TOOLS=/path/to/tla2tools.jar (see formal/README.md)"; exit 1; }
+    java -cp "$TLA2TOOLS" tlc2.TLC -deadlock -config formal/tla/Token.cfg formal/tla/Token.tla
+    java -cp "$TLA2TOOLS" tlc2.TLC -deadlock -config formal/tla/Nonce.cfg formal/tla/Nonce.tla
+    java -cp "$TLA2TOOLS" tlc2.TLC -deadlock -config formal/tla/Voting.cfg formal/tla/Voting.tla
+    java -cp "$TLA2TOOLS" tlc2.TLC -deadlock -config formal/tla/Ledger.cfg formal/tla/Ledger.tla
+    java -cp "$TLA2TOOLS" tlc2.TLC -deadlock -config formal/tla/NFT.cfg formal/tla/NFT.tla
+
 # Code format and vet. The desktop is a nested module with its own formatter
 # gate (`just desktop-check`); root gofmt/goimports must not walk into it, or
 # the two recipes disagree about formatting map literals.
