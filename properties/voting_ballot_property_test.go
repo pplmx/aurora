@@ -1,10 +1,14 @@
 package properties
 
 import (
+	"errors"
+	"fmt"
+	"sync/atomic"
 	"testing"
 
 	"pgregory.net/rapid"
 
+	"github.com/pplmx/aurora/internal/app/votingapp"
 	"github.com/pplmx/aurora/internal/domain/voting"
 )
 
@@ -57,6 +61,75 @@ func TestCommittedBallotIsWriteOnce(t *testing.T) {
 		}
 		if len(again) != len(ballots) {
 			t.Fatalf("ballot count changed between reads: %d then %d", len(ballots), len(again))
+		}
+	})
+}
+
+// groupedTallier is the optional denormalized-tally capability the SQLite
+// repository adds for the results page.
+type groupedTallier interface {
+	CountVotesBySessionGrouped(sessionID string) (map[string]int, error)
+}
+
+// TestGroupedSessionTallyMatchesPerCandidateTally guards the denormalized
+// candidate_id on session claims: for arbitrary accepted ballots, the one
+// grouped index read must equal the per-candidate claim join, so the
+// optimization cannot drift from the audit source of truth.
+func TestGroupedSessionTallyMatchesPerCandidateTally(t *testing.T) {
+	h := newHarness(t)
+	var seq atomic.Uint64
+	rapid.Check(t, func(t *rapid.T) {
+		nVoters := rapid.IntRange(2, 5).Draw(t, "voters")
+		nCandidates := rapid.IntRange(2, 5).Draw(t, "candidates")
+		voters := registerVoters(t, h, nVoters, &seq)
+		candidates := registerCandidates(t, h, nCandidates, &seq)
+		roster := make([]string, 0, len(candidates))
+		for _, c := range candidates {
+			roster = append(roster, c.ID)
+		}
+		sessionID := openActiveSession(t, h, fmt.Sprintf("tally-%d", seq.Add(1)), roster)
+
+		cast := votingapp.NewCastVoteUseCase(h.VotingRepository(), voting.NewEd25519Service(), h.VotingTransactions())
+		cast.SetChain(h.Chain)
+		attempts := rapid.IntRange(5, 30).Draw(t, "attempts")
+		for i := 0; i < attempts; i++ {
+			voter := voters[rapid.IntRange(0, len(voters)-1).Draw(t, fmt.Sprintf("voter%d", i))]
+			candidate := candidates[rapid.IntRange(0, len(candidates)-1).Draw(t, fmt.Sprintf("candidate%d", i))]
+			_, err := cast.Execute(votingapp.CastVoteRequest{
+				SessionID: sessionID, VoterPublicKey: voter.PublicKey,
+				CandidateID: candidate.ID, PrivateKey: voter.PrivateKey,
+			})
+			if err != nil && !errors.Is(err, voting.ErrAlreadyVoted) {
+				t.Fatalf("cast ballot %d: %v", i, err)
+			}
+		}
+
+		repo := h.VotingRepository()
+		tallier, ok := repo.(groupedTallier)
+		if !ok {
+			t.Fatal("the SQLite repository must implement the grouped tally capability")
+		}
+		grouped, err := tallier.CountVotesBySessionGrouped(sessionID)
+		if err != nil {
+			t.Fatalf("grouped tally: %v", err)
+		}
+		total := 0
+		for _, candidate := range candidates {
+			want, err := repo.CountVotesBySession(sessionID, candidate.ID)
+			if err != nil {
+				t.Fatalf("per-candidate tally: %v", err)
+			}
+			if got := grouped[candidate.ID]; got != want {
+				t.Fatalf("grouped tally for %s = %d, want %d", candidate.ID, got, want)
+			}
+			total += want
+		}
+		groupedTotal := 0
+		for _, count := range grouped {
+			groupedTotal += count
+		}
+		if groupedTotal != total {
+			t.Fatalf("grouped total = %d, want %d", groupedTotal, total)
 		}
 	})
 }

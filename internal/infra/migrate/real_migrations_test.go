@@ -330,3 +330,68 @@ func assertTableExists(t *testing.T, db *sql.DB, table string) {
 	require.NoError(t, err, "query sqlite_master for %s", table)
 	assert.Equal(t, 1, n, "migration must create table %s", table)
 }
+
+// TestRealMigrations_ClaimCandidateColumnUpgradeAndRollback covers migration
+// 000009 in both directions on a database that already has a session claim:
+// rollback keeps the claim audit row and removes the denormalized column,
+// re-applying adds it back and backfills it from the immutable vote row.
+func TestRealMigrations_ClaimCandidateColumnUpgradeAndRollback(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "aurora.db")
+	m, err := New(dbPath, realMigrationsDir())
+	require.NoError(t, err)
+	defer func() { _ = m.Close() }()
+
+	version, err := m.Up(0)
+	require.NoError(t, err)
+	require.Equal(t, uint(9), version)
+
+	db, err := sql.Open("sqlite", dbPath)
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+	_, err = db.Exec(`INSERT INTO votes (id, voter_pk, candidate_id, signature, message, timestamp, block_height)
+		VALUES ('v1', 'voter-1', 'c1', 'sig', 'msg', 1, 1)`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO vote_sessions (vote_id, session_id) VALUES ('v1', 's1')`)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO session_vote_claims (session_id, voter_pk, vote_id, candidate_id, claimed_at)
+		VALUES ('s1', 'voter-1', 'v1', '', 1)`)
+	require.NoError(t, err)
+
+	version, err = m.Down(1)
+	require.NoError(t, err)
+	require.Equal(t, uint(8), version)
+
+	require.False(t, claimColumnPresent(t, db), "000009 rollback must remove candidate_id")
+	var claims int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM session_vote_claims`).Scan(&claims))
+	require.Equal(t, 1, claims, "the rollback must keep the claim audit row")
+
+	version, err = m.Up(0)
+	require.NoError(t, err)
+	require.Equal(t, uint(9), version)
+	require.True(t, claimColumnPresent(t, db), "re-applying 000009 must restore candidate_id")
+	var candidateID string
+	require.NoError(t, db.QueryRow(`SELECT candidate_id FROM session_vote_claims WHERE vote_id = 'v1'`).Scan(&candidateID))
+	require.Equal(t, "c1", candidateID, "000009 must backfill from the vote row")
+	var tallyIndex int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_session_vote_claims_tally'`).Scan(&tallyIndex))
+	require.Equal(t, 1, tallyIndex)
+}
+
+func claimColumnPresent(t *testing.T, db *sql.DB) bool {
+	t.Helper()
+	rows, err := db.Query(`PRAGMA table_info(session_vote_claims)`)
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, columnType string
+		var defaultValue any
+		require.NoError(t, rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &pk))
+		if name == "candidate_id" {
+			return true
+		}
+	}
+	require.NoError(t, rows.Err())
+	return false
+}

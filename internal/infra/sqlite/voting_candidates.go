@@ -5,6 +5,7 @@ package sqlite
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 
 	"github.com/pplmx/aurora/internal/domain/voting"
 )
@@ -106,4 +107,44 @@ func (r *VotingRepository) listCandidates(where string, args []any, limit, offse
 		candidates = append(candidates, c)
 	}
 	return candidates, rows.Err()
+}
+
+// GetCandidatesByIDs returns the stored candidates for the requested ids in one
+// query. The results page reads a fixed roster; fetching each candidate with a
+// separate point query made the page pay one round trip per candidate even
+// though the tally itself is now one grouped scan. Ids that no longer exist are
+// simply absent from the map, which the use case treats as a deleted candidate
+// (zero votes, id only), preserving the previous per-id behaviour.
+func (r *VotingRepository) GetCandidatesByIDs(ids []string) (map[string]*voting.Candidate, error) {
+	if len(ids) == 0 {
+		return map[string]*voting.Candidate{}, nil
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := r.q().Query(
+		`SELECT id, name, party, program, description, image_url, vote_count, created_at
+		 FROM candidates WHERE id IN (`+placeholders+`)`,
+		args...,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("read candidates: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	found := make(map[string]*voting.Candidate, len(ids))
+	for rows.Next() {
+		c := &voting.Candidate{}
+		var description string
+		if err := rows.Scan(&c.ID, &c.Name, &c.Party, &c.Program, &description, &c.ImageURL, &c.VoteCount, &c.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan candidate: %w", err)
+		}
+		found[c.ID] = c
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate candidates: %w", err)
+	}
+	return found, nil
 }

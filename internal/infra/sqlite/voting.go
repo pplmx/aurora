@@ -109,6 +109,7 @@ func (r *VotingRepository) createTables() error {
 			session_id TEXT NOT NULL,
 			voter_pk TEXT NOT NULL,
 			vote_id TEXT NOT NULL UNIQUE,
+			candidate_id TEXT NOT NULL DEFAULT '',
 			claimed_at INTEGER NOT NULL,
 			PRIMARY KEY (session_id, voter_pk)
 		)`,
@@ -137,7 +138,10 @@ func (r *VotingRepository) createTables() error {
 			return err
 		}
 	}
-	return nil
+	// Old self-bootstrapped databases predate the denormalized candidate id.
+	// CREATE TABLE IF NOT EXISTS cannot add it, so upgrade in place and
+	// backfill from the immutable vote rows before the tally reads the index.
+	return r.ensureClaimCandidateColumn()
 }
 
 // q returns the executor this repository reads/writes through: the pooled DB
@@ -207,10 +211,10 @@ func (r *VotingRepository) saveVote(vote *voting.Vote) error {
 // claim rolls back the vote, session mapping and tally together.
 func (r *VotingRepository) claimSessionBallot(vote *voting.Vote) error {
 	res, err := r.q().Exec(
-		`INSERT INTO session_vote_claims (session_id, voter_pk, vote_id, claimed_at)
-		 VALUES (?, ?, ?, ?)
+		`INSERT INTO session_vote_claims (session_id, voter_pk, vote_id, candidate_id, claimed_at)
+		 VALUES (?, ?, ?, ?, ?)
 		 ON CONFLICT(session_id, voter_pk) DO NOTHING`,
-		vote.SessionID, vote.VoterPublicKey, vote.ID, vote.Timestamp,
+		vote.SessionID, vote.VoterPublicKey, vote.ID, vote.CandidateID, vote.Timestamp,
 	)
 	if err != nil {
 		return fmt.Errorf("claim session ballot: %w", err)
@@ -277,6 +281,39 @@ func (r *VotingRepository) GetVotesByCandidate(candidateID string) ([]*voting.Vo
 // candidates.vote_count is a global lifetime tally and must not leak across
 // sessions (ISS-299). Historical duplicate vote rows remain in the audit trail
 // but only their earliest claim owner is eligible for the tally.
+// CountVotesBySessionGrouped returns the per-candidate tally for one session in
+// a single scan. The per-candidate CountVotesBySession query re-reads the whole
+// session claim set once per candidate, so a results page with C candidates did
+// O(C × V) join work; the grouped form does one pass and lets the use case keep
+// its documented roster order while reading the counts from a map.
+func (r *VotingRepository) CountVotesBySessionGrouped(sessionID string) (map[string]int, error) {
+	rows, err := r.q().Query(
+		`SELECT candidate_id, COUNT(*)
+		 FROM session_vote_claims
+		 WHERE session_id = ? AND candidate_id <> ''
+		 GROUP BY candidate_id`,
+		sessionID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("count votes for session %s: %w", sessionID, err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	counts := make(map[string]int)
+	for rows.Next() {
+		var candidateID string
+		var count int64
+		if err := rows.Scan(&candidateID, &count); err != nil {
+			return nil, fmt.Errorf("scan session tally: %w", err)
+		}
+		counts[candidateID] = int(count)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate session tally: %w", err)
+	}
+	return counts, nil
+}
+
 func (r *VotingRepository) CountVotesBySession(sessionID, candidateID string) (int, error) {
 	var count int
 	err := r.q().QueryRow(
@@ -316,4 +353,61 @@ func (r *VotingRepository) GetVotesByVoter(voterPK string) ([]*voting.Vote, erro
 		votes = append(votes, v)
 	}
 	return votes, rows.Err()
+}
+
+// ensureClaimCandidateColumn upgrades a self-bootstrapped database created
+// before the claim carried its candidate id: it adds the column, backfills it
+// from the immutable votes rows, and creates the covering tally index. The
+// migration path (000009) produces the same schema, so a database upgraded by
+// either route answers the grouped tally identically.
+func (r *VotingRepository) ensureClaimCandidateColumn() error {
+	hasColumn, err := r.columnExists("session_vote_claims", "candidate_id")
+	if err != nil {
+		return err
+	}
+	if !hasColumn {
+		if _, err := r.db.Exec(`ALTER TABLE session_vote_claims ADD COLUMN candidate_id TEXT NOT NULL DEFAULT ''`); err != nil {
+			return fmt.Errorf("add session claim candidate id: %w", err)
+		}
+	}
+	if _, err := r.db.Exec(`
+		UPDATE session_vote_claims
+		SET candidate_id = COALESCE(
+		    (SELECT votes.candidate_id FROM votes WHERE votes.id = session_vote_claims.vote_id),
+		    ''
+		)
+		WHERE candidate_id = ''
+	`); err != nil {
+		return fmt.Errorf("backfill session claim candidate ids: %w", err)
+	}
+	if _, err := r.db.Exec(`CREATE INDEX IF NOT EXISTS idx_session_vote_claims_tally
+		ON session_vote_claims(session_id, candidate_id)`); err != nil {
+		return fmt.Errorf("create session claim tally index: %w", err)
+	}
+	return nil
+}
+
+// columnExists reports whether table has column. PRAGMA table_info is the
+// portable way to ask SQLite; ALTER TABLE ADD COLUMN has no IF NOT EXISTS.
+func (r *VotingRepository) columnExists(table, column string) (bool, error) {
+	rows, err := r.db.Query(`PRAGMA table_info(` + table + `)`)
+	if err != nil {
+		return false, fmt.Errorf("inspect %s columns: %w", table, err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var cid, notNull, primaryKey int
+		var name, columnType string
+		var defaultValue any
+		if err := rows.Scan(&cid, &name, &columnType, &notNull, &defaultValue, &primaryKey); err != nil {
+			return false, fmt.Errorf("scan %s columns: %w", table, err)
+		}
+		if name == column {
+			return true, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, fmt.Errorf("iterate %s columns: %w", table, err)
+	}
+	return false, nil
 }
