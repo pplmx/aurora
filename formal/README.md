@@ -1,7 +1,7 @@
 # TLA+ 形式化模型
 
-这里放阶段 4、阶段 6、阶段 7、阶段 10、阶段 11、阶段 12 与阶段 13 的核心不变量
-模型。模型是对 Go 实现的**抽象建模**，不是从代码自动抽取：每个动作都对应一个具体
+这里放阶段 4、阶段 6、阶段 7、阶段 10、阶段 11、阶段 12、阶段 13 与阶段 14 的
+核心不变量模型。模型是对 Go 实现的**抽象建模**，不是从代码自动抽取：每个动作都对应一个具体
 函数/事务边界，阶段 4 的映射见 [docs/quality/phase4-formal.md](../docs/quality/phase4-formal.md)，
 I3/I14 的补充映射见 [docs/quality/phase6-formal.md](../docs/quality/phase6-formal.md)，
 I18 审计 outbox 的提交后路径补充映射见
@@ -13,7 +13,9 @@ I18 审计 outbox 的提交后路径补充映射见
 之后的 captured/fallback 两模式映射见
 [docs/quality/phase12-formal-audit.md](../docs/quality/phase12-formal-audit.md)，
 I17 SSRF 策略的保存/取回/重定向/拨号分层映射见
-[docs/quality/phase13-formal-ssrf.md](../docs/quality/phase13-formal-ssrf.md)。
+[docs/quality/phase13-formal-ssrf.md](../docs/quality/phase13-formal-ssrf.md)，
+I21 搜索等价与 I22 FTS 索引一致性的映射、反例与边界见
+[docs/quality/phase14-formal-search.md](../docs/quality/phase14-formal-search.md)。
 
 ## 模型与不变量
 
@@ -31,6 +33,8 @@ I17 SSRF 策略的保存/取回/重定向/拨号分层映射见
 | `tla/Backup.tla`    | `infra/backup/restore.go`、`verify.go`、`service.go`、`files.go`                                                                                                               | I16：成功恢复的 live 字节 = 校验通过字节；失败恢复回滚到 pre-restore 内容且无临时文件残留；归档名字/校验和绑定；校验失败不可提升                                                    |
 | `tla/Oracle.tla`    | `infra/sqlite/oracle.go`                                                                                                                                                       | I15：latest = 最大 timestamp（同秒取最早插入）；历史严格按 (timestamp, insertion) 排序、无丢失/重排                                                                                 |
 | `tla/SSRF.tla`      | `internal/netguard/{blocked,host}.go`、`domain/oracle/service.go`、`app/oracleapp/usecase.go`、`infra/http/{fetcher,transport}.go`（redirect policy/dial guard/trusted proxy） | I17：保存、取回重校验、逐跳重定向与拨号都拒绝 blocked 地址；存储 URL 被改后取回仍重校验；trusted-proxy 例外只拨配置的代理端点；malformed/无法解析的重定向与拨号 fail closed         |
+| `tla/Index.tla`     | `infra/sqlite/search.go` 的 `ensureFTSTable` 触发器、`lottery.go` 的 `saveLotteryRecord`/`bulkSaveLotteryRecords`、`migrations/000010`                                         | I22：每条 live 基表行在索引中恰有一个当前 rowid 条目且文本 = LOWER(base)；无孤儿/陈旧条目；REPLACE 的 delete-trigger 与按 id 清理开关；D1 反例                                      |
+| `tla/Search.tla`    | `infra/sqlite/search.go` 的 `searchTable.where`/`ftsCandidates`/`ftsQueryTerm`、`lottery.go` 的 `ListMatching`                                                                 | I21：候选集 ⊇ LIKE 匹配；selective 候选逐个 LIKE 重检；短词与稠密候选 fallback 完整；结果/顺序 = LIKE oracle；NUL 假阳性被拒                                                        |
 
 ## 运行
 
@@ -42,7 +46,7 @@ curl -L -o /tmp/tla2tools.jar \
 TLA2TOOLS=/tmp/tla2tools.jar just formal
 ```
 
-`just formal` 依次运行十二个 TLC 检查；每个配置在 `tla/*.cfg`。`Outbox.cfg` 的
+`just formal` 依次运行十四个 TLC 检查；每个配置在 `tla/*.cfg`。`Outbox.cfg` 的
 `Modes = {"captured", "fallback"}` 让同一次检查覆盖两种捕获模式（2 个初始状态），
 除 `INVARIANT Inv` 外还检查时序性质 `PROPERTY Live`（只在 fallback 模式非空）。
 没有把 `tla2tools.jar` 提交进仓库（2.2MB 二进制、带自己的发布周期）。
@@ -58,7 +62,9 @@ TLA2TOOLS=/tmp/tla2tools.jar just formal
   timestamp）；SSRF 模型 6 个抽象 URL（public/private/translation 字面量、
   可 rebinding 的名字、无法解析的名字、malformed URL）、4 个具体地址加一个
   `noAddr` 哨兵、1 个 trusted proxy，`MaxHops = 3`（初始请求 + 最多 2 次
-  重定向），1 个初始状态）。
+  重定向），1 个初始状态；索引模型 2 条基表行、3 个 rowid、2 种 LOWER 文本与
+  `DeleteTriggerOnReplace`/`ExplicitDeleteFix` 两个开关；搜索模型 5 个抽象 term
+  （普通/短词/稠密/NUL 假阳性/无命中）与 `MaxProbe = 2`）。
 - **动作原子性。** 每个 TLA+ 动作对应实现里一个数据库事务/链写锁保护的区间；
   实现用 `BEGIN IMMEDIATE`、链写锁和行级条件 UPDATE 把并发收敛为可串行化，
   因此模型用交错而非细粒度指令级并发。
@@ -78,7 +84,11 @@ TLA2TOOLS=/tmp/tla2tools.jar just formal
   [docs/quality/phase12-formal-audit.md](../docs/quality/phase12-formal-audit.md)；
   SSRF 的五个破坏变体（跳过保存/取回/重定向/拨号检查、代理例外放行任意地址）
   与一处 policy 弱化反例见
-  [docs/quality/phase13-formal-ssrf.md](../docs/quality/phase13-formal-ssrf.md)。
+  [docs/quality/phase13-formal-ssrf.md](../docs/quality/phase13-formal-ssrf.md)；
+  Index 的 D1 变体（REPLACE 既不触发 delete trigger、也不按 id 清理）复现
+  陈旧/孤儿索引行，Search 的跳过重检/跳过短词与稠密 fallback/候选集缺项变体
+  均被 TLC 抓到，见
+  [docs/quality/phase14-formal-search.md](../docs/quality/phase14-formal-search.md)。
 - **Outbox 的边界**：`Outbox.tla` 显式区分两种捕获模式，`Outbox.cfg` 的 `Modes`
   让同一次检查同时覆盖两种（每个模式一个初始状态）。**captured（默认 SQLite
   装配）**：`CommitCaptured` 把业务提交与 `RecordInTx` 的 `events` 行放在同一步，
@@ -128,3 +138,18 @@ TLA2TOOLS=/tmp/tla2tools.jar just formal
   分开；URL parser、userinfo/端口规范化、响应体大小、速率限制、`ControlContext`
   在 socket 创建之后才运行这些细节都没有建模。反例、边界与计数见
   [docs/quality/phase13-formal-ssrf.md](../docs/quality/phase13-formal-ssrf.md)。
+- **Index 的边界**：`Index.tla` 把 SQLite 的隐式 rowid 分配抽象成
+  `max(live rowid)+1`，并断言 `REPLACE` 只在 delete trigger 触发或写路径先按 id
+  清理时移除旧索引行；新 rowid 上已有孤儿行时 `_ai` 的 INSERT 会失败并回滚整条
+  写，模型用禁用该分支表达。未建模：显式 rowid、`VACUUM` 重编号、跨进程并发写、
+  事务中途崩溃、真实 FTS5 表结构/多列投影与 SQLite 触发器启用顺序；`BulkRebuild`
+  只建模块内索引重建（触发器已摘除、按 id 清理、按当前 rowid 回填），不建模真实
+  批量写入对基表 rowid 的重新分配与块外历史行。反例、边界与精确计数见
+  [docs/quality/phase14-formal-search.md](../docs/quality/phase14-formal-search.md)。
+- **Search 的边界**：`Search.tla` 假设三角索引对可索引 term 的候选集是 LIKE
+  匹配的超集（`ASSUME Fixture`），只显式建模 NUL 假阳性这一类分歧；LIKE 转义、
+  非 ASCII/大小写折叠、FTS5 tokenizer 的真实行为、`ORDER BY timestamp DESC,
+  block_height DESC, id` 的计算、LIMIT/OFFSET 分页、搜索期间并发写都与模型
+  分开（由 `search_property_test.go` 等属性测试覆盖）。`MaxProbe = 2` 只是让
+  稠密路径可达的抽象；真实实现是 32。反例、边界与精确计数见
+  [docs/quality/phase14-formal-search.md](../docs/quality/phase14-formal-search.md)。
