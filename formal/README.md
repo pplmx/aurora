@@ -1,8 +1,8 @@
 # TLA+ 形式化模型
 
-这里放阶段 4、阶段 6、阶段 7、阶段 10、阶段 11 与阶段 12 的核心不变量模型。模型是对
-Go 实现的**抽象建模**，不是从代码自动抽取：每个动作都对应一个具体函数/事务边界，阶段 4
-的映射见 [docs/quality/phase4-formal.md](../docs/quality/phase4-formal.md)，
+这里放阶段 4、阶段 6、阶段 7、阶段 10、阶段 11、阶段 12 与阶段 13 的核心不变量
+模型。模型是对 Go 实现的**抽象建模**，不是从代码自动抽取：每个动作都对应一个具体
+函数/事务边界，阶段 4 的映射见 [docs/quality/phase4-formal.md](../docs/quality/phase4-formal.md)，
 I3/I14 的补充映射见 [docs/quality/phase6-formal.md](../docs/quality/phase6-formal.md)，
 I18 审计 outbox 的提交后路径补充映射见
 [docs/quality/phase7-formal.md](../docs/quality/phase7-formal.md)，I16 备份/恢复
@@ -11,23 +11,26 @@ I18 审计 outbox 的提交后路径补充映射见
 与 I15 oracle 排序的补充映射见
 [docs/quality/phase11-formal.md](../docs/quality/phase11-formal.md)，A2 事务内捕获
 之后的 captured/fallback 两模式映射见
-[docs/quality/phase12-formal-audit.md](../docs/quality/phase12-formal-audit.md)。
+[docs/quality/phase12-formal-audit.md](../docs/quality/phase12-formal-audit.md)，
+I17 SSRF 策略的保存/取回/重定向/拨号分层映射见
+[docs/quality/phase13-formal-ssrf.md](../docs/quality/phase13-formal-ssrf.md)。
 
 ## 模型与不变量
 
-| 模型                | 对应实现                                                                                                                                                                  | 检查的不变量                                                                                                                                                                        |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tla/Token.tla`     | `internal/domain/token`、`infra/sqlite/token_*`                                                                                                                           | 供应量 = Σ 余额；余额非负；类型边界                                                                                                                                                 |
-| `tla/Create.tla`    | `domain/token/service_queries.go`、`infra/sqlite/token.go`                                                                                                                | I4：每个 token id 至多成功创建一次；重复 create 不写 supply/余额；创建事务原子                                                                                                      |
-| `tla/Nonce.tla`     | `infra/events/replay.go`                                                                                                                                                  | 每 (token, owner) 的 nonce 连续、唯一、不重号                                                                                                                                       |
-| `tla/Voting.tla`    | `app/votingapp`、`infra/sqlite/voting*`、`session_vote_claims`                                                                                                            | claims 与 ballots 一致；每 voter/session 一张票；tally 等于选票数；draft 无选票；End 后选票集冻结                                                                                   |
-| `tla/Ledger.tla`    | `infra/blockchain/block.go`、`load.go`                                                                                                                                    | 高度连续、prev/hash 链接、内存与持久化一致                                                                                                                                          |
-| `tla/NFT.tla`       | `domain/nft/service.go`、`sqlite/nft.go`                                                                                                                                  | 单一 owner；burn 后保留历史；操作计数                                                                                                                                               |
-| `tla/Allowance.tla` | `domain/token/service_approve.go`、`service_transfer.go`、`infra/sqlite/token_approvals.go`                                                                               | I3：0 <= allowance <= MaxInt64；approve 覆盖、增减饱和、transferFrom 条件扣减                                                                                                       |
-| `tla/Integrity.tla` | `infra/blockchain/load.go`、`chain_verify.go`                                                                                                                             | I14：加载链全部通过校验；摘要未重写的篡改行在 Load 时被拒绝                                                                                                                         |
-| `tla/Outbox.tla`    | `infra/events/transaction_bus.go`、`event_store.go` 的 `RecordInTx`、`handlers.go`、`outbox.go`；`domain/token/service_*.go` 的事务内捕获（默认）与提交后发布（fallback） | I18：captured 模式 committed ⇒ 原子可见（CommittedAudited）；两种模式都无幻影、无重复；fallback 模式入 outbox 后不静默丢失、捕获后最终可见（弱公平 + 最终投递成功）、双失败允许丢失 |
-| `tla/Backup.tla`    | `infra/backup/restore.go`、`verify.go`、`service.go`、`files.go`                                                                                                          | I16：成功恢复的 live 字节 = 校验通过字节；失败恢复回滚到 pre-restore 内容且无临时文件残留；归档名字/校验和绑定；校验失败不可提升                                                    |
-| `tla/Oracle.tla`    | `infra/sqlite/oracle.go`                                                                                                                                                  | I15：latest = 最大 timestamp（同秒取最早插入）；历史严格按 (timestamp, insertion) 排序、无丢失/重排                                                                                 |
+| 模型                | 对应实现                                                                                                                                                                       | 检查的不变量                                                                                                                                                                        |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tla/Token.tla`     | `internal/domain/token`、`infra/sqlite/token_*`                                                                                                                                | 供应量 = Σ 余额；余额非负；类型边界                                                                                                                                                 |
+| `tla/Create.tla`    | `domain/token/service_queries.go`、`infra/sqlite/token.go`                                                                                                                     | I4：每个 token id 至多成功创建一次；重复 create 不写 supply/余额；创建事务原子                                                                                                      |
+| `tla/Nonce.tla`     | `infra/events/replay.go`                                                                                                                                                       | 每 (token, owner) 的 nonce 连续、唯一、不重号                                                                                                                                       |
+| `tla/Voting.tla`    | `app/votingapp`、`infra/sqlite/voting*`、`session_vote_claims`                                                                                                                 | claims 与 ballots 一致；每 voter/session 一张票；tally 等于选票数；draft 无选票；End 后选票集冻结                                                                                   |
+| `tla/Ledger.tla`    | `infra/blockchain/block.go`、`load.go`                                                                                                                                         | 高度连续、prev/hash 链接、内存与持久化一致                                                                                                                                          |
+| `tla/NFT.tla`       | `domain/nft/service.go`、`sqlite/nft.go`                                                                                                                                       | 单一 owner；burn 后保留历史；操作计数                                                                                                                                               |
+| `tla/Allowance.tla` | `domain/token/service_approve.go`、`service_transfer.go`、`infra/sqlite/token_approvals.go`                                                                                    | I3：0 <= allowance <= MaxInt64；approve 覆盖、增减饱和、transferFrom 条件扣减                                                                                                       |
+| `tla/Integrity.tla` | `infra/blockchain/load.go`、`chain_verify.go`                                                                                                                                  | I14：加载链全部通过校验；摘要未重写的篡改行在 Load 时被拒绝                                                                                                                         |
+| `tla/Outbox.tla`    | `infra/events/transaction_bus.go`、`event_store.go` 的 `RecordInTx`、`handlers.go`、`outbox.go`；`domain/token/service_*.go` 的事务内捕获（默认）与提交后发布（fallback）      | I18：captured 模式 committed ⇒ 原子可见（CommittedAudited）；两种模式都无幻影、无重复；fallback 模式入 outbox 后不静默丢失、捕获后最终可见（弱公平 + 最终投递成功）、双失败允许丢失 |
+| `tla/Backup.tla`    | `infra/backup/restore.go`、`verify.go`、`service.go`、`files.go`                                                                                                               | I16：成功恢复的 live 字节 = 校验通过字节；失败恢复回滚到 pre-restore 内容且无临时文件残留；归档名字/校验和绑定；校验失败不可提升                                                    |
+| `tla/Oracle.tla`    | `infra/sqlite/oracle.go`                                                                                                                                                       | I15：latest = 最大 timestamp（同秒取最早插入）；历史严格按 (timestamp, insertion) 排序、无丢失/重排                                                                                 |
+| `tla/SSRF.tla`      | `internal/netguard/{blocked,host}.go`、`domain/oracle/service.go`、`app/oracleapp/usecase.go`、`infra/http/{fetcher,transport}.go`（redirect policy/dial guard/trusted proxy） | I17：保存、取回重校验、逐跳重定向与拨号都拒绝 blocked 地址；存储 URL 被改后取回仍重校验；trusted-proxy 例外只拨配置的代理端点；malformed/无法解析的重定向与拨号 fail closed         |
 
 ## 运行
 
@@ -39,7 +42,7 @@ curl -L -o /tmp/tla2tools.jar \
 TLA2TOOLS=/tmp/tla2tools.jar just formal
 ```
 
-`just formal` 依次运行十一个 TLC 检查；每个配置在 `tla/*.cfg`。`Outbox.cfg` 的
+`just formal` 依次运行十二个 TLC 检查；每个配置在 `tla/*.cfg`。`Outbox.cfg` 的
 `Modes = {"captured", "fallback"}` 让同一次检查覆盖两种捕获模式（2 个初始状态），
 除 `INVARIANT Inv` 外还检查时序性质 `PROPERTY Live`（只在 fallback 模式非空）。
 没有把 `tla2tools.jar` 提交进仓库（2.2MB 二进制、带自己的发布周期）。
@@ -52,7 +55,10 @@ TLA2TOOLS=/tmp/tla2tools.jar just formal
   outbox 模型 3 个事件/操作、2 种捕获模式（2 个初始状态）；backup 模型 2 个配置数据库（其中 1 个初始不存在）、
   1 个归档内的未配置名字、1 个逃逸到归档外的名字；创建模型 2 个 token id、
   2 个 owner、供应上限 3、单次金额上限 2；oracle 模型 3 条 reading、2 个
-  timestamp）。
+  timestamp）；SSRF 模型 6 个抽象 URL（public/private/translation 字面量、
+  可 rebinding 的名字、无法解析的名字、malformed URL）、4 个具体地址加一个
+  `noAddr` 哨兵、1 个 trusted proxy，`MaxHops = 3`（初始请求 + 最多 2 次
+  重定向），1 个初始状态）。
 - **动作原子性。** 每个 TLA+ 动作对应实现里一个数据库事务/链写锁保护的区间；
   实现用 `BEGIN IMMEDIATE`、链写锁和行级条件 UPDATE 把并发收敛为可串行化，
   因此模型用交错而非细粒度指令级并发。
@@ -69,7 +75,10 @@ TLA2TOOLS=/tmp/tla2tools.jar just formal
   以及 Create/Oracle 做过“故意破坏”的对照运行，确认 TLC 会报 invariant
   violation（见阶段 4、6、7、10、11 报告的“反例”一节）；A2 之后 Outbox 的
   captured/fallback 两模式反例与见证见
-  [docs/quality/phase12-formal-audit.md](../docs/quality/phase12-formal-audit.md)。
+  [docs/quality/phase12-formal-audit.md](../docs/quality/phase12-formal-audit.md)；
+  SSRF 的五个破坏变体（跳过保存/取回/重定向/拨号检查、代理例外放行任意地址）
+  与一处 policy 弱化反例见
+  [docs/quality/phase13-formal-ssrf.md](../docs/quality/phase13-formal-ssrf.md)。
 - **Outbox 的边界**：`Outbox.tla` 显式区分两种捕获模式，`Outbox.cfg` 的 `Modes`
   让同一次检查同时覆盖两种（每个模式一个初始状态）。**captured（默认 SQLite
   装配）**：`CommitCaptured` 把业务提交与 `RecordInTx` 的 `events` 行放在同一步，
@@ -105,3 +114,17 @@ TLA2TOOLS=/tmp/tla2tools.jar just formal
   latest 的“同秒取最早插入”与实现的 `ORDER BY timestamp DESC, rowid ASC` 一致。
   反例与计数见
   [docs/quality/phase11-formal.md](../docs/quality/phase11-formal.md)。
+- **SSRF 的边界**：`SSRF.tla` 把 netguard 的真实前缀表抽象成
+  public/private/translation 三类地址加一个 trusted-proxy 地址，不枚举真实
+  CIDR（真实范围由 `internal/netguard/blocked_test.go` 与
+  `host_test.go` 的地址类回归锁定）。DNS 解析抽象成“每次查询一个答案或失败”，
+  不建模多 A/AAAA 记录、答案顺序、TTL 与 resolver 缓存；public → private 的
+  两次不同答案就是 rebinding。重定向只建模目的地检查，不建模 scheme 之外的
+  header 作用域与真实十跳计数（用 `MaxHops = 3` 表示初始请求 + 最多 2 跳）。
+  trusted proxy 被当作 operator 配置的可信出口：模型只证明例外只拨
+  `ProxyAddr`，**不**证明代理自身不会把请求转发到 blocked 地址；DNS 在
+  check 与代理连接之间的变化落在 URL 检查之外。保存/取回层的“无法解析即
+  放行”（不可达不是 SSRF 通道）与重定向/拨号的 fail-closed 差异在模型里显式
+  分开；URL parser、userinfo/端口规范化、响应体大小、速率限制、`ControlContext`
+  在 socket 创建之后才运行这些细节都没有建模。反例、边界与计数见
+  [docs/quality/phase13-formal-ssrf.md](../docs/quality/phase13-formal-ssrf.md)。
