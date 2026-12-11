@@ -7,7 +7,10 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/pplmx/aurora/internal/domain/lottery"
 	"github.com/pplmx/aurora/internal/utils"
@@ -280,6 +283,112 @@ type acceptedImport struct {
 	record lottery.LotteryRecord
 }
 
+// importPrecheck is the read-only half of the batch path's per-record decision:
+// whether the record validates, whether its proof verifies, and the Verified
+// bit VerifyRecord derives. The existence checks are deliberately absent: they
+// read the repository and must run in document order, because a duplicate's
+// first copy is only "existing" once it has been accepted.
+type importPrecheck struct {
+	valid         bool
+	integrityOK   bool
+	proofVerified bool
+}
+
+// importPrecheckRecord runs the two pure checks on one record. Validate and
+// VerifyRecord read the record and their own inputs only (VerifyRecord builds a
+// fresh VerifyReport; the domain's SelectWinners/NameToAddress/VRFVerify are
+// pure too), so the pre-pass may run it from several goroutines. This is the
+// only place the batch path calls either check, so the sequential and parallel
+// pre-passes cannot drift apart.
+func importPrecheckRecord(record *lottery.LotteryRecord) importPrecheck {
+	if err := record.Validate(); err != nil {
+		// VerifyRecord is not run for a record that failed Validate, exactly as
+		// the per-record loop skips it; the rejection reason stays "invalid".
+		return importPrecheck{}
+	}
+	report := VerifyRecord(record)
+	return importPrecheck{
+		valid:         true,
+		integrityOK:   report.IntegrityOK,
+		proofVerified: report.ProofVerified,
+	}
+}
+
+const (
+	// importPrecheckMinRecords is the document size below which the pre-pass
+	// stays on the calling goroutine. Starting a pool costs little, but a small
+	// import is already short; keeping tiny documents sequential also keeps the
+	// common CLI case (a handful of draws) allocation- and schedule-free.
+	importPrecheckMinRecords = 64
+	// importPrecheckWorkerCap bounds the pool independently of the machine's
+	// core count: verification is CPU-bound and a 128-core host has no use for
+	// 128 goroutines racing to fill the same result slice over a 10k document.
+	importPrecheckWorkerCap = 16
+)
+
+// importPrecheckWorkers returns how many goroutines the Validate+VerifyRecord
+// pre-pass of an n-record document should use. One worker means the sequential
+// pre-pass: tiny documents, a single-core machine, and any caller asking for
+// fewer cores than there are records.
+func importPrecheckWorkers(n int) int {
+	if n < importPrecheckMinRecords {
+		return 1
+	}
+	workers := runtime.GOMAXPROCS(0)
+	if workers > importPrecheckWorkerCap {
+		workers = importPrecheckWorkerCap
+	}
+	if workers > n {
+		workers = n
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	return workers
+}
+
+// importPrechecks computes the Validate+VerifyRecord outcome for every record.
+// With one worker it runs the exact sequential pre-pass; with more it hands
+// each record to one goroutine, which works on its own copy of that record and
+// stores its result in its own slot. The result is a total function of the
+// document: no worker reads another worker's record, slot or output, and the
+// order of completion is unobservable because the caller consumes the slice by
+// index.
+func importPrechecks(records []lottery.LotteryRecord, workers int) []importPrecheck {
+	prechecks := make([]importPrecheck, len(records))
+	if workers <= 1 {
+		for i := range records {
+			record := records[i]
+			prechecks[i] = importPrecheckRecord(&record)
+		}
+		return prechecks
+	}
+	if workers > len(records) {
+		workers = len(records)
+	}
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for {
+				i := int(next.Add(1)) - 1
+				if i >= len(records) {
+					return
+				}
+				// A private value copy per record: VerifyRecord receives a
+				// *LotteryRecord, so sharing one loop variable (and its address)
+				// between workers would be a data race.
+				record := records[i]
+				prechecks[i] = importPrecheckRecord(&record)
+			}
+		}()
+	}
+	wg.Wait()
+	return prechecks
+}
+
 // ImportRecords stores the draws of a portable document. It is the single
 // implementation behind `aurora lottery import` and the desktop shell's native
 // Import action.
@@ -300,11 +409,14 @@ type acceptedImport struct {
 //
 // When the repository implements batchWriter, the accepted records are written
 // in transactions bounded by record count and indexed-text size after the
-// per-record validation, proof and existence checks. If the first transaction
+// per-record validation, proof and existence checks. The validation and proof
+// checks are pure and run on a bounded worker pool; the existence checks and
+// the writes stay sequential and in document order. If the first transaction
 // fails, the whole document is replayed through the per-record path; if a later
 // one fails, only the uncommitted document suffix is replayed, so write-failure
 // accounting stays identical without rewriting what earlier batches committed.
-// A repository without the capability only ever takes the per-record path.
+// A repository without the capability only ever takes the per-record path,
+// which is entirely sequential.
 //
 // The per-record loop below is the accounting fallback for a non-capable
 // repository and for every failed batch (the batch pre-pass repeats the same
@@ -388,20 +500,32 @@ func decodeImportDocument(document []byte) ([]lottery.LotteryRecord, error) {
 // match sequential semantics: the failed write stored nothing, so its later copy
 // must be retried, not reported as existing from the pre-pass answer.
 func importRecordsBatch(repo lottery.Repository, writer batchWriter, records []lottery.LotteryRecord) (ImportResult, int, bool) {
+	return importRecordsBatchWithWorkers(repo, writer, records, importPrecheckWorkers(len(records)))
+}
+
+// importRecordsBatchWithWorkers is importRecordsBatch with the pre-pass worker
+// count made explicit, so a test can force the sequential pre-pass (one worker)
+// and compare it against the production choice. Everything after the pre-pass
+// is the same sequential code: the pre-check results are consumed in document
+// order, so rejection indices, seen-ID duplicate handling, GetByID order,
+// accepted order and chunk boundaries do not depend on the worker count.
+func importRecordsBatchWithWorkers(repo lottery.Repository, writer batchWriter, records []lottery.LotteryRecord, precheckWorkers int) (ImportResult, int, bool) {
 	result := ImportResult{Total: len(records)}
 	accepted := make([]acceptedImport, 0, len(records))
 	seen := make(map[string]struct{}, len(records))
-	for i, record := range records {
-		if err := record.Validate(); err != nil {
+	prechecks := importPrechecks(records, precheckWorkers)
+	for i := range records {
+		precheck := prechecks[i]
+		if !precheck.valid {
 			result.reject(i, ImportRejectInvalid)
 			continue
 		}
-		report := VerifyRecord(&record)
-		if !report.IntegrityOK {
+		if !precheck.integrityOK {
 			result.reject(i, ImportRejectProof)
 			continue
 		}
-		record.Verified = report.ProofVerified
+		record := records[i]
+		record.Verified = precheck.proofVerified
 		if _, duplicate := seen[record.ID]; duplicate {
 			result.reject(i, ImportRejectExists)
 			continue
