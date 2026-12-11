@@ -1,7 +1,7 @@
 // Package errdetail formats a domain sentinel with a printable detail.
 //
-// Aurora's contract is that the sentinel (ErrInvalidPayload,
-// ErrAuditPublishFailed, …) is what callers branch on, while the underlying
+// Aurora's contract is that the sentinel (ErrAuditPublishFailed,
+// ErrAmountTooLarge, …) is what callers branch on, while the underlying
 // failure is context for the operator: it is printed but must stay unwrappable,
 // or a caller could start classifying parser or driver internals the domain
 // never promised. `fmt.Errorf("%w: %v", …)` expresses exactly that; this package
