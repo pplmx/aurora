@@ -20,12 +20,12 @@ func TestLabelTextFollowsTheLanguage(t *testing.T) {
 	translator.SetLocale("en")
 	require.Equal(t, "Version: 0.0.1", labelText(tr("Version"), "0.0.1"))
 	require.Equal(t, "Failed: Voter Name: required", labelText(labelText(tr("Failed"), tr("Voter Name")), "required"))
-	require.Equal(t, ":", colonText())
+	require.Equal(t, ":", i18n.Colon())
 
 	translator.SetLocale("zh")
 	require.Equal(t, "版本：0.0.1", labelText(tr("Version"), "0.0.1"))
 	require.Equal(t, "失败：选民姓名：required", labelText(labelText(tr("Failed"), tr("Voter Name")), "required"))
-	require.Equal(t, "：", colonText())
+	require.Equal(t, "：", i18n.Colon())
 }
 
 // TestStatusAnnouncementUsesTheLanguageSeparator covers the one caller whose

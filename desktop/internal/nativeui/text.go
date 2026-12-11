@@ -29,12 +29,6 @@ func copyActionLabel(target string) string {
 	return i18n.JoinWords(tr("Copy"), tr(target))
 }
 
-// colonText is the separator alone, for a heading that names a group of lines
-// rather than a single value.
-func colonText() string {
-	return i18n.Colon()
-}
-
 // Translate is tr for callers outside the view package, such as the desktop
 // shell's dialogs. It only consults a desktop table when the shared translator
 // is in Chinese; English keeps the literal key. The desktop vocabulary is not

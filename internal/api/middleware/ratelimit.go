@@ -105,12 +105,6 @@ func (l *FixedWindowLimiter) sweepExpired(now time.Time) {
 }
 
 // Reset clears all tracked state (mostly useful for tests).
-func (l *FixedWindowLimiter) Reset() {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.buckets = make(map[string]*windowBucket)
-}
-
 type peerIPKey struct{}
 
 // PeerIP returns middleware that records the socket-level peer address in the
