@@ -42,6 +42,14 @@ coverage-floor:
 test-coverage:
     CGO_ENABLED=0 go test ./... -coverprofile=coverage.out
 
+# Run the performance baseline in ./bench. Extra arguments go to `go test`, e.g.
+# `just bench -benchtime=3x` or `just bench -cpuprofile=/tmp/cpu.out`.
+# Benchmark names carry their dataset size; docs/quality/baseline.md holds the
+# reference numbers and the machine they came from.
+# Performance baseline in ./bench (dataset size is in each name).
+bench *ARGS:
+    CGO_ENABLED=0 go test ./bench/ -run '^$' -bench . -benchmem {{ARGS}}
+
 # Code format and vet. The desktop is a nested module with its own formatter
 # gate (`just desktop-check`); root gofmt/goimports must not walk into it, or
 # the two recipes disagree about formatting map literals.

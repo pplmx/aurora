@@ -295,6 +295,7 @@ just dep              # 下载依赖
 just verify           # 本地全部门槛：check/test/lint/覆盖率底线 + 桌面门槛
 just test-shuffle     # 随机顺序跑测试，暴露顺序依赖
 just test-coverage    # 覆盖率报告
+just bench            # 性能基线基准（./bench，数据集规模写在名称里）
 just build            # check + test + 全平台 CLI
 just build-current    # 只构建当前平台
 just run              # 构建当前平台并跑一次示例抽奖
