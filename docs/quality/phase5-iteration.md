@@ -82,7 +82,10 @@ winners 含 `%`、`_`、`\`、引号、空格、中文、é/ü、短词和大小
 | B048 | `cmd/aurora/cmd/lottery_reset_test.go:TestLotteryResetThenCreateKeepsTheChainHandleUsable`  | 同进程 reset → create → blockchain verify 全通过               |
 | B099 | `internal/infra/backup/live_writer_regression_test.go:TestBackupCreateToleratesALiveWriter` | 持锁写者存在时备份成功、存档包含 live 记录；不出现 SQLITE_BUSY |
 
-B111 仍只有间接回归（CLI 审计落库由 API/token 测试覆盖），保留为缺口。
+**B111 复核更正（2026-12-11）：** 该 Bug 已有直接回归
+`cmd/aurora/cmd/token_test.go:TestTokenHistory_HappyPath`（与 fix 26f8caaf 同提交：
+CLI transfer 后 `token history` 必须出现该行），此前映射为“间接”是分类错误；
+计数改为 41 条替代回归、0 条间接。
 
 ## 4. I10：End 后不再接受选票
 
@@ -145,7 +148,7 @@ real 15m38.147s, exit 0
   复用，但需要各自的属性 oracle 与迁移，不在本轮一起改（避免一个提交跨五个表）。
 - **FTS 写入开销**：批量 import/迁移需基准；如果回填成为瓶颈，可考虑分批或
   只在首次打开时回填一次。
-- **B111**：CLI 审计落库仍缺直接断言。
+- **B111**：已由 `TestTokenHistory_HappyPath` 直接覆盖（见第 3 节），不再列为缺口。
 - **桌面 race**：窗口 race 需要 40m 超时（默认 10m 会先超时），结果见 5.1；
   本地产物与截图草稿不入库。
 

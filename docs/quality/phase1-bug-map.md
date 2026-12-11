@@ -15,8 +15,9 @@
 ## 1. 统计
 
 - 窗口内筛出 **60 条高风险历史 Bug**（高 55、中 5）；另有 57 条低优先候选未入表。
-- 状态分布：**属性测试 16 条**（16 条同时保留原有回归测试），**替代回归测试 40 条**，
-  **豁免 3 条**，**间接回归 1 条**（B111）。
+- 状态分布：**属性测试 16 条**（16 条同时保留原有回归测试），**替代回归测试 41 条**
+  （B111 由修复提交自带的直接 CLI 回归覆盖，2026-12-11 复核更正），**豁免 3 条**，
+  **间接回归 0 条**。
 - 覆盖的类别：并发/TOCTOU 7、金额/计数/溢出 7、权限/鉴权/SSRF 10、状态机/生命周期 8、
   幂等/重复提交 3、序列化/反序列化 4、排序/分页/缓存一致性 4、输入边界/校验 5、
   迁移/备份/数据完整性 9、其他 3。
@@ -86,7 +87,7 @@
 | B100 | backup     | 迁移/备份/数据完整性 | 恢复的数据库副本权限过宽                                        | —                                                                         | infra/backup/backup_permissions_unix_test.go:TestBackupService_RestoreKeepsDatabaseCopiesPrivate；infra/backup… | 替代回归        |
 | B103 | backup     | 迁移/备份/数据完整性 | 多库 restore 中途失败留下部分恢复                               | —                                                                         | infra/backup/restore_test.go:TestRestore_PostPromotionFailureRollsBackLiveDB；infra/backup/restore_test.go:Tes… | 替代回归        |
 | B110 | config     | 其他                 | cmd/api 不读 config/aurora.toml                                 | —                                                                         | config/config_test.go:TestLoad_EnvKeyStillWinsWithConfigFilePresent；config/config_test.go:TestLoad_MalformedC… | 替代回归        |
-| B111 | cli        | 其他                 | CLI 未接审计 handler，token 操作不落历史                        | —                                                                         | 间接：cmd/aurora/cmd/token_test.go:TestTokenAllowance_HappyPath                                                 | 间接回归        |
+| B111 | cli        | 其他                 | CLI 未接审计 handler，token 操作不落历史                        | —                                                                         | cmd/aurora/cmd/token_test.go:TestTokenHistory_HappyPath（fix 26f8caaf 同提交，CLI transfer 后 history 必须出现该行） | 替代回归        |
 | B116 | token      | 其他                 | token 读路径把不存在的 token 当成零余额/空历史                  | —                                                                         | domain/token/service_test.go:TestReadPaths_UnknownToken；domain/token/service_test.go:TestGetBalance            | 替代回归        |
 
 ## 3. 豁免与缺口
@@ -109,8 +110,10 @@
   现有 handler 测试覆盖；属性测试聚焦领域/存储不变量。
 - **桌面 UI 行为**（B117 等）：Web UI 已删除；窗口行为由 `just desktop-check` 与
   截图脚本覆盖，不做属性测试。
-- **B111（CLI 未接审计 handler）**：只有间接回归；需要 CLI 端到端审计断言，列入
-  阶段 2 的回归补强候选。
+- **B111（CLI 未接审计 handler）**：已有直接 CLI 回归
+  `TestTokenHistory_HappyPath`（同一 fix 提交 26f8caaf 加入：real `token create` →
+  mint → transfer 后，`token history` 必须报告 1 行且金额为 50）；此前映射表把它
+  误记为间接，2026-12-11 复核更正，不再是缺口。
 
 ## 4. 复现方式
 
