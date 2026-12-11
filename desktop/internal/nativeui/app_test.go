@@ -42,6 +42,10 @@ type fakeServices struct {
 	// createErr makes CreateDraw fail, so a test can see what a failed action
 	// reports.
 	createErr error
+	// createStarted/createRelease hold a background CreateDraw in flight until
+	// the test has observed the busy state, instead of racing the goroutine.
+	createStarted chan struct{}
+	createRelease chan struct{}
 	// transferErr makes TransferToken fail, so a test can see what the write
 	// path does with a rejected transfer.
 	transferErr error
@@ -239,6 +243,12 @@ func (f *fakeServices) LotteryHistory(term string, limit, offset int) ([]DrawRow
 }
 
 func (f *fakeServices) CreateDraw(participants []string, seed string, winners int) (DrawRow, error) {
+	if f.createStarted != nil {
+		f.createStarted <- struct{}{}
+	}
+	if f.createRelease != nil {
+		<-f.createRelease
+	}
 	if f.createErr != nil {
 		return DrawRow{}, f.createErr
 	}

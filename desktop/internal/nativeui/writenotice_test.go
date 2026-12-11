@@ -120,7 +120,19 @@ func TestWriteNoticeReturnsToThePage(t *testing.T) {
 // colour and in a word; a notice that dropped that distinction would turn a
 // rejected write into an announcement.
 func TestFailedWriteOffPageSaysItFailed(t *testing.T) {
-	fake := &fakeServices{createErr: errors.New("storage is unavailable")}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	released := false
+	defer func() {
+		if !released {
+			close(release)
+		}
+	}()
+	fake := &fakeServices{
+		createErr:     errors.New("storage is unavailable"),
+		createStarted: started,
+		createRelease: release,
+	}
 	app := New(fake)
 	tester := ui.NewTester(app.View, 1280, 1400)
 	app.SetBackgroundWrites(true)
@@ -130,11 +142,14 @@ func TestFailedWriteOffPageSaysItFailed(t *testing.T) {
 	app.lottery.participants = "Alice,Bob"
 	app.lottery.seed = "seed-abc"
 	app.createLottery()
+	<-started // the write is in flight; do not race the frame against it
 	tester.Frame()
 	require.NotEmpty(t, app.busy)
 
 	app.ShowPage("Dashboard")
 	tester.Frame()
+	close(release)
+	released = true
 	settleOnPage(t, app, tester, pageDashboard)
 
 	require.True(t, app.lottery.status.isErr)
