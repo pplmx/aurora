@@ -75,18 +75,7 @@ var votingSessionSearch = searchTable{
 // ListMatchingSessions searches the sessions by id, title and status, so a search
 // finds a session whose row is not on the loaded page.
 func (r *VotingRepository) ListMatchingSessions(term string, limit, offset int) ([]*voting.Session, error) {
-	like, ok := likeContains(term)
-	if !ok {
-		return r.ListSessions(limit, offset)
-	}
-	where, args, matched, err := votingSessionSearch.where(r.db, r.ftsAvailable, term, like)
-	if err != nil {
-		return nil, err
-	}
-	if !matched {
-		return nil, nil
-	}
-	return r.listSessions(where, args, limit, offset)
+	return listMatching(r.db, r.ftsAvailable, term, votingSessionSearch, r.listSessions, limit, offset)
 }
 
 // listSessions is the one paged read: ListSessions and ListMatchingSessions differ

@@ -355,18 +355,7 @@ func (r *NFTRepository) ListNFTs(limit, offset int) ([]*nft.NFT, error) {
 // NFT whose row is not on the loaded page. The escaping and case-folding mirror the
 // token, lottery and audit searches.
 func (r *NFTRepository) ListMatchingNFTs(term string, limit, offset int) ([]*nft.NFT, error) {
-	like, ok := likeContains(term)
-	if !ok {
-		return r.ListNFTs(limit, offset)
-	}
-	where, args, matched, err := nftSearch.where(r.db, r.ftsAvailable, term, like)
-	if err != nil {
-		return nil, err
-	}
-	if !matched {
-		return nil, nil
-	}
-	return r.listNFTs(where, args, limit, offset)
+	return listMatching(r.db, r.ftsAvailable, term, nftSearch, r.listNFTs, limit, offset)
 }
 
 // listNFTs is the one paged read: ListNFTs and ListMatchingNFTs differ only in

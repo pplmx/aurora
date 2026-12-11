@@ -88,6 +88,28 @@ func (t searchTable) where(database *sql.DB, ftsEnabled bool, term, like string)
 	return "WHERE " + t.filter, args, true, nil
 }
 
+// listMatching is the flow every collection's ListMatching read shares: a blank
+// term pages the whole collection, a selective term the index proves has no
+// candidates answers an empty page without a query, and any other term pages
+// the read filtered by the collection's LIKE predicate (re-checked against the
+// index candidates when the index is enabled). list is the repository's own
+// parameterized page read, so each collection keeps its SELECT, order and
+// decoding in one place while the routing lives here.
+func listMatching[T any](database *sql.DB, ftsEnabled bool, term string, search searchTable, list func(string, []any, int, int) ([]*T, error), limit, offset int) ([]*T, error) {
+	like, ok := likeContains(term)
+	if !ok {
+		return list("", nil, limit, offset)
+	}
+	where, args, matched, err := search.where(database, ftsEnabled, term, like)
+	if err != nil {
+		return nil, err
+	}
+	if !matched {
+		return nil, nil
+	}
+	return list(where, args, limit, offset)
+}
+
 // ensureFTSTable creates the trigram index, its three maintenance triggers and
 // backfills rows written before the index existed. Every statement is
 // idempotent, so both the self-bootstrap path (a fresh API/desktop database

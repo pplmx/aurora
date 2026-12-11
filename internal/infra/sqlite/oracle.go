@@ -261,18 +261,7 @@ func (r *OracleRepository) ListSources(limit, offset int) ([]*oracle.DataSource,
 // a search finds a source whose row is not on the loaded page. The escaping and
 // case-folding mirror the token, NFT, lottery and audit searches.
 func (r *OracleRepository) ListMatchingSources(term string, limit, offset int) ([]*oracle.DataSource, error) {
-	like, ok := likeContains(term)
-	if !ok {
-		return r.ListSources(limit, offset)
-	}
-	where, args, matched, err := oracleSearch.where(r.db, r.ftsAvailable, term, like)
-	if err != nil {
-		return nil, err
-	}
-	if !matched {
-		return nil, nil
-	}
-	return r.listSources(where, args, limit, offset)
+	return listMatching(r.db, r.ftsAvailable, term, oracleSearch, r.listSources, limit, offset)
 }
 
 // listSources is the one paged read: ListSources and ListMatchingSources differ

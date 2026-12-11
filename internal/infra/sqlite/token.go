@@ -238,18 +238,7 @@ func (r *TokenRepository) ListTokens(limit, offset int) ([]*token.Token, error) 
 // case-folding mirror the lottery and audit searches: a symbol containing % or _
 // must still match literally.
 func (r *TokenRepository) ListMatchingTokens(term string, limit, offset int) ([]*token.Token, error) {
-	like, ok := likeContains(term)
-	if !ok {
-		return r.ListTokens(limit, offset)
-	}
-	where, args, matched, err := tokenSearch.where(r.db, r.ftsAvailable, term, like)
-	if err != nil {
-		return nil, err
-	}
-	if !matched {
-		return nil, nil
-	}
-	return r.listTokens(where, args, limit, offset)
+	return listMatching(r.db, r.ftsAvailable, term, tokenSearch, r.listTokens, limit, offset)
 }
 
 // listTokens is the one paged read: ListTokens and ListMatchingTokens differ only

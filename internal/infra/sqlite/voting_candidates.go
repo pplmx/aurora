@@ -84,18 +84,7 @@ var votingCandidateSearch = searchTable{
 // ListMatchingCandidates searches the ballot by id, name, party and program, so a
 // search finds a candidate whose row is not on the loaded page.
 func (r *VotingRepository) ListMatchingCandidates(term string, limit, offset int) ([]*voting.Candidate, error) {
-	like, ok := likeContains(term)
-	if !ok {
-		return r.ListCandidates(limit, offset)
-	}
-	where, args, matched, err := votingCandidateSearch.where(r.db, r.ftsAvailable, term, like)
-	if err != nil {
-		return nil, err
-	}
-	if !matched {
-		return nil, nil
-	}
-	return r.listCandidates(where, args, limit, offset)
+	return listMatching(r.db, r.ftsAvailable, term, votingCandidateSearch, r.listCandidates, limit, offset)
 }
 
 // listCandidates is the one paged read: ListCandidates and ListMatchingCandidates

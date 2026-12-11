@@ -95,18 +95,7 @@ var votingVoterSearch = searchTable{
 // a voter whose row is not on the loaded page. The escaping and case-folding
 // mirror the token, NFT, oracle, lottery and audit searches.
 func (r *VotingRepository) ListMatchingVoters(term string, limit, offset int) ([]*voting.Voter, error) {
-	like, ok := likeContains(term)
-	if !ok {
-		return r.ListVoters(limit, offset)
-	}
-	where, args, matched, err := votingVoterSearch.where(r.db, r.ftsAvailable, term, like)
-	if err != nil {
-		return nil, err
-	}
-	if !matched {
-		return nil, nil
-	}
-	return r.listVoters(where, args, limit, offset)
+	return listMatching(r.db, r.ftsAvailable, term, votingVoterSearch, r.listVoters, limit, offset)
 }
 
 // listVoters is the one paged read: ListVoters and ListMatchingVoters differ only
