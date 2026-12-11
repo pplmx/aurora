@@ -289,16 +289,20 @@ func (r *LotteryRepository) ListMatching(term string, limit, offset int) ([]*lot
 			// Probe a bounded prefix of the match list and fall back when the
 			// term is too broad, so the index never makes a dense search slower
 			// than the scan it replaced.
-			broad, err := r.ftsTermTooBroad(match, maxFTSPageMatches)
+			rowids, broad, err := r.ftsCandidateRowids(match, maxFTSPageMatches)
 			if err != nil {
 				return nil, err
 			}
 			if !broad {
-				where := `WHERE l.rowid IN (
-					SELECT rowid FROM lottery_records_fts
-					WHERE lottery_records_fts MATCH ?
-				)`
-				return r.list(where, []any{match}, limit, offset)
+				if len(rowids) == 0 {
+					return r.list(`WHERE 1 = 0`, nil, limit, offset)
+				}
+				placeholders := strings.TrimSuffix(strings.Repeat("?,", len(rowids)), ",")
+				args := make([]any, len(rowids))
+				for i, rowid := range rowids {
+					args[i] = rowid
+				}
+				return r.list(`WHERE l.rowid IN (`+placeholders+`)`, args, limit, offset)
 			}
 		}
 	}
@@ -434,32 +438,37 @@ func (r *LotteryRepository) ensureSearchIndex() error {
 // search falls back to the LIKE scan. Below it, reading and sorting the match
 // list is cheaper than scanning the table; above it, the sort dominates and the
 // original scan is the better path.
-const maxFTSPageMatches = 256
+const maxFTSPageMatches = 32
 
-// ftsTermTooBroad reports whether term selects more than max matches. It reads
-// max+1 rowids and stops, so a dense term costs only the bounded prefix rather
-// than materialising every match.
-func (r *LotteryRepository) ftsTermTooBroad(match string, max int) (bool, error) {
+// ftsCandidateRowids reads at most max+1 matching rowids. It returns the full
+// list when the term is selective enough (broad=false), so the page query does
+// not have to scan the FTS index a second time; it returns broad=true as soon
+// as the term exceeds max, and the caller falls back to LIKE.
+func (r *LotteryRepository) ftsCandidateRowids(match string, max int) ([]int64, bool, error) {
 	rows, err := r.db.Query(
 		`SELECT rowid FROM lottery_records_fts
 		 WHERE lottery_records_fts MATCH ? LIMIT ?`,
 		match, max+1,
 	)
 	if err != nil {
-		return false, fmt.Errorf("probe lottery search index: %w", err)
+		return nil, false, fmt.Errorf("probe lottery search index: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	count := 0
+	rowids := make([]int64, 0, max+1)
 	for rows.Next() {
-		count++
-		if count > max {
-			return true, nil
+		var rowid int64
+		if err := rows.Scan(&rowid); err != nil {
+			return nil, false, fmt.Errorf("scan lottery search index: %w", err)
+		}
+		rowids = append(rowids, rowid)
+		if len(rowids) > max {
+			return nil, true, nil
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return false, fmt.Errorf("probe lottery search index: %w", err)
+		return nil, false, fmt.Errorf("probe lottery search index: %w", err)
 	}
-	return false, nil
+	return rowids, false, nil
 }
 
 // ftsQueryTerm reports whether term can use the trigram index and returns the
