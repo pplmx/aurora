@@ -61,3 +61,7 @@ test/data/
 # Default log directory (`log.path` in config/aurora.toml), created on the
 # first file-logging run. Runtime state, never source.
 /logs
+
+# TLC's state-trace directory, written by `just formal` in the working
+# directory. Generated run output, never source.
+/states/

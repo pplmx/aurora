@@ -62,6 +62,7 @@ formal:
     java -cp "$TLA2TOOLS" tlc2.TLC -deadlock -config formal/tla/Allowance.cfg formal/tla/Allowance.tla
     java -cp "$TLA2TOOLS" tlc2.TLC -deadlock -config formal/tla/Integrity.cfg formal/tla/Integrity.tla
     java -cp "$TLA2TOOLS" tlc2.TLC -deadlock -config formal/tla/Outbox.cfg formal/tla/Outbox.tla
+    java -cp "$TLA2TOOLS" tlc2.TLC -deadlock -config formal/tla/Backup.cfg formal/tla/Backup.tla
 
 # Code format and vet. The desktop is a nested module with its own formatter
 # gate (`just desktop-check`); root gofmt/goimports must not walk into it, or
