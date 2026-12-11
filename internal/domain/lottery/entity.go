@@ -5,10 +5,12 @@ package lottery
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math/big"
+	"math/bits"
 	"regexp"
 	"strings"
 	"time"
@@ -84,6 +86,81 @@ func SelectWinners(output []byte, participants []string, count int) []string {
 		return result
 	}
 
+	// The draw's output is a 32-byte VRF value. Reducing it with big.Int
+	// allocated three values per round and the near-all coupon-collector path
+	// runs ~n·ln(n) rounds, so that path spent most of its time in the
+	// allocator. The fixed-width reducer below is the same arithmetic without
+	// the allocations; other lengths (exported callers, tests) keep the
+	// big.Int path so the selection sequence is unchanged for every input.
+	if len(output) == 32 {
+		return selectWinnersFixedWidth(output, participants, count)
+	}
+	return selectWinnersBigInt(output, participants, count)
+}
+
+// selectWinnersFixedWidth is SelectWinners for a 32-byte output: identical
+// indexes, no per-round big.Int allocation. The roster cap keeps the []bool
+// bookkeeping small; a direct caller passing a larger slice keeps the map so
+// this function never allocates a bitmap the size of an absurd roster.
+func selectWinnersFixedWidth(output []byte, participants []string, count int) []string {
+	// A bitmap is cheaper than a map only when the draw is dense; for a small
+	// winner count the bitmap's O(roster) allocation would dominate.
+	if len(participants) <= 1<<20 && count >= len(participants)/4 {
+		return selectWinnersFixedWidthSlice(output, participants, count)
+	}
+	return selectWinnersFixedWidthMap(output, participants, count)
+}
+
+func selectWinnersFixedWidthSlice(output []byte, participants []string, count int) []string {
+	winners := make([]string, 0, count)
+	used := make([]bool, len(participants))
+	n := uint64(len(participants))
+	var current [32]byte
+	copy(current[:], output)
+
+	for len(winners) < count {
+		idx := int(mod256ByN(current, n))
+		if !used[idx] {
+			used[idx] = true
+			winners = append(winners, participants[idx])
+		}
+		current = sha256.Sum256(current[:])
+	}
+	return winners
+}
+
+func selectWinnersFixedWidthMap(output []byte, participants []string, count int) []string {
+	winners := make([]string, 0, count)
+	used := make(map[int]bool, count*2)
+	n := uint64(len(participants))
+	var current [32]byte
+	copy(current[:], output)
+
+	for len(winners) < count {
+		idx := int(mod256ByN(current, n))
+		if !used[idx] {
+			used[idx] = true
+			winners = append(winners, participants[idx])
+		}
+		current = sha256.Sum256(current[:])
+	}
+	return winners
+}
+
+// mod256ByN returns the 256-bit big-endian value v modulo n, for n > 0, using
+// four 128/64-bit divisions instead of allocating a big.Int.
+func mod256ByN(v [32]byte, n uint64) uint64 {
+	var rem uint64
+	for i := 0; i < 32; i += 8 {
+		word := binary.BigEndian.Uint64(v[i : i+8])
+		_, rem = bits.Div64(rem, word, n)
+	}
+	return rem
+}
+
+// selectWinnersBigInt is the original arbitrary-width implementation, kept for
+// non-32-byte outputs so an exported caller sees the same winners as before.
+func selectWinnersBigInt(output []byte, participants []string, count int) []string {
 	winners := make([]string, 0, count)
 	used := make(map[int]bool)
 

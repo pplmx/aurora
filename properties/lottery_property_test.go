@@ -12,10 +12,12 @@
 package properties
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"testing"
 
 	"filippo.io/edwards25519"
@@ -262,6 +264,56 @@ func TestParticipantAndWinnerValidationBoundaries(t *testing.T) {
 			if err := lottery.ValidateWinnerCount(badCount, n); err == nil {
 				t.Fatalf("winner count %d/%d was accepted", badCount, n)
 			}
+		}
+	})
+}
+
+// legacySelectWinners is the pre-optimization implementation kept as a
+// reference oracle. The fixed-width fast path must reproduce its exact winner
+// sequence for every output length, otherwise historical draws would no longer
+// re-verify and a re-run with the same seed would pick different winners.
+func legacySelectWinners(output []byte, participants []string, count int) []string {
+	if len(participants) == 0 {
+		return []string{}
+	}
+	if count >= len(participants) {
+		result := make([]string, len(participants))
+		copy(result, participants)
+		return result
+	}
+	winners := make([]string, 0, count)
+	used := make(map[int]bool)
+	current := make([]byte, len(output))
+	copy(current, output)
+	for len(winners) < count && len(used) < len(participants) {
+		num := new(big.Int).SetBytes(current)
+		mod := big.NewInt(int64(len(participants)))
+		idx := int(num.Mod(num, mod).Int64())
+		if !used[idx] {
+			used[idx] = true
+			winners = append(winners, participants[idx])
+		}
+		hash := sha256.Sum256(current)
+		current = hash[:]
+	}
+	return winners
+}
+
+// TestSelectWinnersMatchesReferenceImplementation pins the optimised selector
+// to the original algorithm on arbitrary 32-byte outputs plus the non-32-byte
+// lengths the exported function still accepts.
+func TestSelectWinnersMatchesReferenceImplementation(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		n := rapid.IntRange(1, 2000).Draw(t, "participants")
+		count := rapid.IntRange(1, n).Draw(t, "winners")
+		length := rapid.SampledFrom([]int{0, 1, 16, 31, 32, 33, 64}).Draw(t, "outputLen")
+		output := rapid.SliceOfN(rapid.Byte(), length, length).Draw(t, "output")
+		participants := participantNames(n)
+		got := lottery.SelectWinners(output, participants, count)
+		want := legacySelectWinners(output, participants, count)
+		if !equalStrings(got, want) {
+			t.Fatalf("selection differs from the reference algorithm for %d/%d outputLen=%d",
+				count, n, length)
 		}
 	})
 }
