@@ -24,7 +24,7 @@ import (
 // Concurrency: locale and messages are guarded by mu. Without this
 // guard, concurrent callers (e.g. the API server running multiple
 // HTTP handlers) could observe a partially-updated map during a
-// locale switch or during LoadLocaleFile's bulk insert. The race
+// locale switch. The race
 // detector trip was historically latent because callers were all
 // single-goroutine; it became real when any HTTP handler reached
 // across goroutines.
