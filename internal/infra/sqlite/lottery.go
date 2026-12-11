@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/pplmx/aurora/internal/domain/lottery"
 	"github.com/pplmx/aurora/internal/utils"
@@ -160,10 +159,19 @@ func (r *LotteryRepository) createTables() error {
 	return nil
 }
 
-// lotterySearchIndex covers the columns lottery history search reads.
-var lotterySearchIndex = ftsTable{
-	base:    "lottery_records",
-	columns: []string{"id", "seed", "participants", "winners"},
+// lotteryMatchFilter is the definition of a lottery match: the stored column
+// folded by SQL LOWER contains the folded and escaped term. ListMatching uses it
+// as the scan fallback and as the re-check applied to index candidates.
+const lotteryMatchFilter = `lower(l.id) LIKE ? ESCAPE '\' OR lower(l.seed) LIKE ? ESCAPE '\'
+		OR lower(l.participants) LIKE ? ESCAPE '\' OR lower(l.winners) LIKE ? ESCAPE '\'`
+
+// lotterySearch covers the columns lottery history search reads. The column
+// order matches the placeholders in lotteryMatchFilter.
+var lotterySearch = searchTable{
+	index:   ftsTable{base: "lottery_records", columns: []string{"id", "seed", "participants", "winners"}},
+	filter:  lotteryMatchFilter,
+	rowid:   "l.rowid",
+	columns: 4,
 }
 
 func (r *LotteryRepository) Save(record *lottery.LotteryRecord) error {
@@ -287,33 +295,14 @@ func (r *LotteryRepository) ListMatching(term string, limit, offset int) ([]*lot
 	if !ok {
 		return r.List(limit, offset)
 	}
-	if r.ftsAvailable {
-		if match, searchable := ftsQueryTerm(term); searchable {
-			// A term shared by most rows (e.g. "seed") matches the whole
-			// index; FTS then has to sort the same page as LIKE and costs more.
-			// Probe a bounded prefix of the match list and fall back when the
-			// term is too broad, so the index never makes a dense search slower
-			// than the scan it replaced.
-			rowids, broad, err := ftsCandidates(r.db, lotterySearchIndex, match, maxFTSPageMatches)
-			if err != nil {
-				return nil, err
-			}
-			if !broad {
-				if len(rowids) == 0 {
-					return r.list(`WHERE 1 = 0`, nil, limit, offset)
-				}
-				placeholders := strings.TrimSuffix(strings.Repeat("?,", len(rowids)), ",")
-				args := make([]any, len(rowids))
-				for i, rowid := range rowids {
-					args[i] = rowid
-				}
-				return r.list(`WHERE l.rowid IN (`+placeholders+`)`, args, limit, offset)
-			}
-		}
+	where, args, matched, err := lotterySearch.where(r.db, r.ftsAvailable, term, like)
+	if err != nil {
+		return nil, err
 	}
-	where := `WHERE lower(l.id) LIKE ? ESCAPE '\' OR lower(l.seed) LIKE ? ESCAPE '\'
-		OR lower(l.participants) LIKE ? ESCAPE '\' OR lower(l.winners) LIKE ? ESCAPE '\'`
-	return r.list(where, []any{like, like, like, like}, limit, offset)
+	if !matched {
+		return nil, nil
+	}
+	return r.list(where, args, limit, offset)
 }
 
 // list is the one paged read: List and ListMatching differ only in the WHERE
@@ -404,5 +393,5 @@ func (r *LotteryRepository) Close() error {
 // the term is folded by the same Go strings.ToLower that likeContains uses, so
 // the two paths see identical strings for valid UTF-8 input.
 func (r *LotteryRepository) ensureSearchIndex() error {
-	return ensureFTSTable(r.db, lotterySearchIndex)
+	return ensureFTSTable(r.db, lotterySearch.index)
 }

@@ -23,6 +23,11 @@ type NFTRepository struct {
 	db     *sql.DB
 	dbPath string
 	exec   nftExec // nil => use db
+	// ftsAvailable reports that the trigram search index exists for this
+	// handle. The zero value (including WithTx copies) keeps the LIKE
+	// fallback, so a transaction-scoped repository never assumes an index it
+	// did not create.
+	ftsAvailable bool
 }
 
 // q returns the executor this repository reads/writes through: the pooled DB
@@ -129,7 +134,31 @@ func (r *NFTRepository) createTables() error {
 		}
 	}
 
-	return r.ensureNoCascadeFK()
+	if err := r.ensureNoCascadeFK(); err != nil {
+		return err
+	}
+	// The search index is created after the table it covers, and failure is
+	// returned rather than swallowed: a repository that silently searched
+	// without its index would still be correct but would scan on every read.
+	if err := ensureFTSTable(r.db, nftSearch.index); err != nil {
+		return err
+	}
+	r.ftsAvailable = true
+	return nil
+}
+
+// nftMatchFilter is the definition of an NFT match: the stored column folded by
+// SQL LOWER contains the folded and escaped term. ListMatchingNFTs uses it as
+// the scan fallback and as the re-check applied to index candidates.
+const nftMatchFilter = `lower(id) LIKE ? ESCAPE '\' OR lower(name) LIKE ? ESCAPE '\'`
+
+// nftSearch covers the columns NFT search reads. The column order matches the
+// placeholders in nftMatchFilter.
+var nftSearch = searchTable{
+	index:   ftsTable{base: "nfts", columns: []string{"id", "name"}},
+	filter:  nftMatchFilter,
+	rowid:   "rowid",
+	columns: 2,
 }
 
 // ensureNoCascadeFK upgrades databases created before TASK-092, whose
@@ -330,8 +359,14 @@ func (r *NFTRepository) ListMatchingNFTs(term string, limit, offset int) ([]*nft
 	if !ok {
 		return r.ListNFTs(limit, offset)
 	}
-	where := `WHERE lower(id) LIKE ? ESCAPE '\' OR lower(name) LIKE ? ESCAPE '\'`
-	return r.listNFTs(where, []any{like, like}, limit, offset)
+	where, args, matched, err := nftSearch.where(r.db, r.ftsAvailable, term, like)
+	if err != nil {
+		return nil, err
+	}
+	if !matched {
+		return nil, nil
+	}
+	return r.listNFTs(where, args, limit, offset)
 }
 
 // listNFTs is the one paged read: ListNFTs and ListMatchingNFTs differ only in

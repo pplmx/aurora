@@ -764,8 +764,15 @@ func TestTheThreeSurfacesShareOneDrawSearch(t *testing.T) {
 	// And the method itself matches all four fields the reference names.
 	repo := readRepoFile(t, "internal", "infra", "sqlite", "lottery.go")
 	search := functionSource(t, repo, "func (r *LotteryRepository) ListMatching")
+	// The predicate moved to lotteryMatchFilter when the index path began
+	// re-checking candidates against it; the method must still route through it,
+	// and the constant must still cover all four fields.
+	require.Contains(t, search, "lotterySearch.where(",
+		"the search must use the shared indexed-or-scan predicate")
+	require.Regexp(t, `filter:\s+lotteryMatchFilter`, repo,
+		"the shared predicate must be the one the search builds from")
 	for _, field := range []string{"l.id", "l.seed", "l.participants", "l.winners"} {
-		require.Containsf(t, search, field, "the search must match %s", field)
+		require.Containsf(t, repo, "lower("+field+")", "the search must match %s", field)
 	}
 	// A term carrying LIKE's own wildcards must match literally. The escaping
 	// moved into likeContains when seven repositories each spelled it out, so the

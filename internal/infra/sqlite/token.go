@@ -29,6 +29,11 @@ type TokenRepository struct {
 	db     *sql.DB
 	dbPath string
 	exec   tokenExec // nil => use db
+	// ftsAvailable reports that the trigram search index exists for this
+	// handle. The zero value (including WithTx copies) keeps the LIKE
+	// fallback, so a transaction-scoped repository never assumes an index it
+	// did not create.
+	ftsAvailable bool
 }
 
 // q returns the executor this repository reads/writes through: the pooled DB
@@ -128,7 +133,29 @@ func (r *TokenRepository) createTables() error {
 			return err
 		}
 	}
+	// The search index is created after the table it covers, and failure is
+	// returned rather than swallowed: a repository that silently searched
+	// without its index would still be correct but would scan on every read.
+	if err := ensureFTSTable(r.db, tokenSearch.index); err != nil {
+		return err
+	}
+	r.ftsAvailable = true
 	return nil
+}
+
+// tokenMatchFilter is the definition of a token match: the stored column folded
+// by SQL LOWER contains the folded and escaped term. ListMatchingTokens uses it
+// as the scan fallback and as the re-check applied to index candidates.
+const tokenMatchFilter = `lower(id) LIKE ? ESCAPE '\' OR lower(name) LIKE ? ESCAPE '\'
+		OR lower(symbol) LIKE ? ESCAPE '\'`
+
+// tokenSearch covers the columns token search reads. The column order matches
+// the placeholders in tokenMatchFilter.
+var tokenSearch = searchTable{
+	index:   ftsTable{base: "tokens", columns: []string{"id", "name", "symbol"}},
+	filter:  tokenMatchFilter,
+	rowid:   "rowid",
+	columns: 3,
 }
 
 // SaveToken insert-only: a token's ID is its symbol, so a create racing a
@@ -215,9 +242,14 @@ func (r *TokenRepository) ListMatchingTokens(term string, limit, offset int) ([]
 	if !ok {
 		return r.ListTokens(limit, offset)
 	}
-	where := `WHERE lower(id) LIKE ? ESCAPE '\' OR lower(name) LIKE ? ESCAPE '\'
-		OR lower(symbol) LIKE ? ESCAPE '\'`
-	return r.listTokens(where, []any{like, like, like}, limit, offset)
+	where, args, matched, err := tokenSearch.where(r.db, r.ftsAvailable, term, like)
+	if err != nil {
+		return nil, err
+	}
+	if !matched {
+		return nil, nil
+	}
+	return r.listTokens(where, args, limit, offset)
 }
 
 // listTokens is the one paged read: ListTokens and ListMatchingTokens differ only

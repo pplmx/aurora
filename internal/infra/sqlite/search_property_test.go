@@ -16,7 +16,7 @@ import (
 // deliberately includes the LIKE wildcards, the escape character, quotes,
 // spaces and non-ASCII runes: the escaping and the ASCII-only SQL lower() are
 // exactly where a "clever" search index tends to diverge from LIKE.
-var searchRunes = []rune("abAB09 %_\\'\"-中éü")
+var searchRunes = []rune("abAB09 %_\\'\"-中éü\x00")
 
 func generatedText(t *rapid.T, label string, max int) string {
 	runes := rapid.SliceOfN(rapid.SampledFrom(searchRunes), 0, max).Draw(t, label)

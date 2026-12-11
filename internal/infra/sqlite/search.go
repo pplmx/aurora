@@ -40,6 +40,54 @@ type ftsTable struct {
 // name is the virtual table (and trigger prefix) the index uses.
 func (t ftsTable) name() string { return t.base + "_fts" }
 
+// searchTable is the metadata of one searchable collection: its FTS index, the
+// LIKE predicate that defines a match, the rowid expression that predicate is
+// written against, and how many LIKE placeholders it takes.
+type searchTable struct {
+	index   ftsTable
+	filter  string
+	rowid   string
+	columns int
+}
+
+// where builds the WHERE clause for one paged collection search. When the term
+// is selective, the clause constrains the rowid to the index's candidates and
+// re-checks them against the LIKE predicate; otherwise it is the plain LIKE
+// scan. The re-check is not optional: FTS5's trigram tokenizer skips NUL bytes
+// while LIKE stops at them, so an index-only query returns rows the scan would
+// not. The third return reports whether any row can match (false means the
+// index proved the result empty, and the caller can skip the query).
+func (t searchTable) where(database *sql.DB, ftsEnabled bool, term, like string) (string, []any, bool, error) {
+	if ftsEnabled {
+		if match, searchable := ftsQueryTerm(term); searchable {
+			rowids, broad, err := ftsCandidates(database, t.index, match, maxFTSPageMatches)
+			if err != nil {
+				return "", nil, false, err
+			}
+			if !broad {
+				if len(rowids) == 0 {
+					return "", nil, false, nil
+				}
+				placeholders := strings.TrimSuffix(strings.Repeat("?,", len(rowids)), ",")
+				args := make([]any, 0, len(rowids)+t.columns)
+				for _, rowid := range rowids {
+					args = append(args, rowid)
+				}
+				for range t.columns {
+					args = append(args, like)
+				}
+				return "WHERE " + t.rowid + " IN (" + placeholders + ") AND (" + t.filter + ")",
+					args, true, nil
+			}
+		}
+	}
+	args := make([]any, t.columns)
+	for i := range args {
+		args[i] = like
+	}
+	return "WHERE " + t.filter, args, true, nil
+}
+
 // ensureFTSTable creates the trigram index, its three maintenance triggers and
 // backfills rows written before the index existed. Every statement is
 // idempotent, so both the self-bootstrap path (a fresh API/desktop database

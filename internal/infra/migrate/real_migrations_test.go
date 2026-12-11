@@ -343,7 +343,7 @@ func TestRealMigrations_ClaimCandidateColumnUpgradeAndRollback(t *testing.T) {
 
 	version, err := m.Up(0)
 	require.NoError(t, err)
-	require.Equal(t, uint(10), version)
+	require.Equal(t, uint(11), version)
 
 	db, err := sql.Open("sqlite", dbPath)
 	require.NoError(t, err)
@@ -357,7 +357,7 @@ func TestRealMigrations_ClaimCandidateColumnUpgradeAndRollback(t *testing.T) {
 		VALUES ('s1', 'voter-1', 'v1', '', 1)`)
 	require.NoError(t, err)
 
-	version, err = m.Down(2)
+	version, err = m.Down(3)
 	require.NoError(t, err)
 	require.Equal(t, uint(8), version)
 
@@ -368,7 +368,7 @@ func TestRealMigrations_ClaimCandidateColumnUpgradeAndRollback(t *testing.T) {
 
 	version, err = m.Up(0)
 	require.NoError(t, err)
-	require.Equal(t, uint(10), version)
+	require.Equal(t, uint(11), version)
 	require.True(t, claimColumnPresent(t, db), "re-applying 000009 must restore candidate_id")
 	var candidateID string
 	require.NoError(t, db.QueryRow(`SELECT candidate_id FROM session_vote_claims WHERE vote_id = 'v1'`).Scan(&candidateID))
@@ -407,7 +407,7 @@ func TestRealMigrations_LotterySearchIndexUpgradeAndRollback(t *testing.T) {
 
 	version, err := m.Up(0)
 	require.NoError(t, err)
-	require.Equal(t, uint(10), version)
+	require.Equal(t, uint(11), version)
 
 	db, err := sql.Open("sqlite", dbPath)
 	require.NoError(t, err)
@@ -421,7 +421,7 @@ func TestRealMigrations_LotterySearchIndexUpgradeAndRollback(t *testing.T) {
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM lottery_records_fts`).Scan(&indexed))
 	require.Equal(t, 1, indexed, "the insert trigger must index new records")
 
-	version, err = m.Down(1)
+	version, err = m.Down(2)
 	require.NoError(t, err)
 	require.Equal(t, uint(9), version)
 	var ftsTables int
@@ -433,7 +433,7 @@ func TestRealMigrations_LotterySearchIndexUpgradeAndRollback(t *testing.T) {
 
 	version, err = m.Up(0)
 	require.NoError(t, err)
-	require.Equal(t, uint(10), version)
+	require.Equal(t, uint(11), version)
 	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM lottery_records_fts`).Scan(&indexed))
 	require.Equal(t, 1, indexed, "re-applying 000010 must backfill existing records")
 	var id string
