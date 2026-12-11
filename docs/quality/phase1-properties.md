@@ -131,7 +131,7 @@ CGO_ENABLED=1 go test ./internal/infra/sqlite -run TestOldBurnKeepsAuditTrail -c
 
 ### 5.3 当前 HEAD
 
-- 属性套件：32/32 通过（默认 100 组/测试）。
+- 属性套件：32/32 通过（默认 100 组/测试）；后续迭代追加至 35，三处豁免已补回归（见 phase5-iteration.md）。
 - 全量 `go test ./...`：通过（含新增 `properties/`）。
 - race：`properties/` 通过（95.7s）。
 - 未发现新的产品反例；开发过程中修正的是测试生成器/断言自身的 4 个错误，不计入产品
