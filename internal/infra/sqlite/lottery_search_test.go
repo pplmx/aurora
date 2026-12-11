@@ -117,3 +117,26 @@ func TestLotterySearchDenseTermFallsBackToScan(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got, records, "a dense search must return every match, not the probe page")
 }
+
+// TestLotterySearchDropsIndexFalsePositives pins the candidate re-check. The
+// trigram tokenizer skips NUL bytes, so a seed of "ab\x00cd" is indexed with
+// the trigram "abc"; lower(seed) LIKE '%abc%' stops at the NUL and never
+// matches it. Returning that row would make the indexed search a superset of
+// the scan it replaced.
+func TestLotterySearchDropsIndexFalsePositives(t *testing.T) {
+	repo, err := NewLotteryRepository(filepath.Join(t.TempDir(), "nul.db"))
+	require.NoError(t, err)
+	defer func() { _ = repo.Close() }()
+
+	saveSearchableRecord(t, repo, "nul-row", "ab\x00cd")
+
+	var candidates int
+	require.NoError(t, repo.GetDB().QueryRow(
+		`SELECT COUNT(*) FROM lottery_records_fts WHERE lottery_records_fts MATCH ?`, `"abc"`,
+	).Scan(&candidates))
+	require.Equal(t, 1, candidates, "the raw index must contain the false positive, or the re-check is inert")
+
+	records, err := repo.ListMatching("abc", 10, 0)
+	require.NoError(t, err)
+	require.Empty(t, records, "indexed search returned a row the LIKE scan does not match")
+}
