@@ -2,6 +2,7 @@ package token
 
 import (
 	"crypto/ed25519"
+	"database/sql"
 	"encoding/base64"
 	"fmt"
 
@@ -49,7 +50,8 @@ func (s *TokenService) Transfer(req *TransferRequest) (*TransferEvent, error) {
 
 	data := fmt.Sprintf("transfer|%s|%s|%s", req.TokenID,
 		base64.StdEncoding.EncodeToString(req.From), base64.StdEncoding.EncodeToString(req.To))
-	_, err = s.withBlockTransaction(data, func(r Repository, height int64) error {
+	var captured bool
+	_, err = s.withBlockTransaction(data, func(tx *sql.Tx, r Repository, height int64) error {
 		event.SetBlockHeight(height)
 
 		// ClaimNextNonce above already persisted the nonce atomically on the
@@ -79,16 +81,22 @@ func (s *TokenService) Transfer(req *TransferRequest) (*TransferEvent, error) {
 			return err
 		}
 
-		return nil
+		// Capture the audit row on the operation transaction (R15): a failure
+		// rolls back the block and both balance moves, so a committed transfer
+		// can never be missing its audit event.
+		var captureErr error
+		captured, captureErr = s.recordEvent(tx, event)
+		return captureErr
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	// Publish the audit event only after the transaction commits (ISS-074);
-	// see the identical note in Mint.
-	if err := s.eventBus.Publish(event); err != nil {
-		return nil, errdetail.Wrap(ErrAuditPublishFailed, err)
+	// Fallback only: see the identical note in Mint.
+	if !captured {
+		if err := s.eventBus.Publish(event); err != nil {
+			return nil, errdetail.Wrap(ErrAuditPublishFailed, err)
+		}
 	}
 
 	return event, nil
@@ -150,7 +158,8 @@ func (s *TokenService) TransferFrom(req *TransferFromRequest) (*TransferEvent, e
 
 	data := fmt.Sprintf("transferfrom|%s|%s|%s", req.TokenID,
 		base64.StdEncoding.EncodeToString(req.Owner), base64.StdEncoding.EncodeToString(req.To))
-	_, err = s.withBlockTransaction(data, func(r Repository, height int64) error {
+	var captured bool
+	_, err = s.withBlockTransaction(data, func(tx *sql.Tx, r Repository, height int64) error {
 		event.SetBlockHeight(height)
 
 		// No replay.SaveNonce here for the same reason as Transfer: the
@@ -182,16 +191,21 @@ func (s *TokenService) TransferFrom(req *TransferFromRequest) (*TransferEvent, e
 			return err
 		}
 
-		return nil
+		// Capture the audit row on the operation transaction (R15); see the
+		// identical note in Transfer.
+		var captureErr error
+		captured, captureErr = s.recordEvent(tx, event)
+		return captureErr
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	// Publish the audit event only after the transaction commits (ISS-074);
-	// see the identical note in Mint.
-	if err := s.eventBus.Publish(event); err != nil {
-		return nil, errdetail.Wrap(ErrAuditPublishFailed, err)
+	// Fallback only: see the identical note in Mint.
+	if !captured {
+		if err := s.eventBus.Publish(event); err != nil {
+			return nil, errdetail.Wrap(ErrAuditPublishFailed, err)
+		}
 	}
 
 	return event, nil

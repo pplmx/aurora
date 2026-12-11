@@ -146,6 +146,11 @@ AURORA_SERVER_HOST=127.0.0.1 AURORA_SERVER_PORT=9090 ./aurora-api
 `code` 是稳定的机器可读值，脚本按它分支；`error` 是给人看的说明，措辞可能
 调整，不要解析。未被分类的失败返回 `500` 与 `INTERNAL_ERROR`。
 
+默认 SQLite 装配下，token 审计事件与业务写入在同一个 SQLite 事务里提交：审计写
+失败会让整笔操作回滚，接口返回通用的 `500 INTERNAL_ERROR`，调用方可以安全重试。
+`AUDIT_PUBLISH_FAILED` 只属于非事务装配的兜底路径，语义是“操作已提交、审计未持久
+化、不得重试”；见 [phase12-audit-atomic.md](quality/phase12-audit-atomic.md)。
+
 状态码约定：
 
 - 客户端错误（参数缺失、密钥长度不对、越界）→ 4xx；服务端故障 → 5xx。
@@ -243,6 +248,10 @@ AURORA_SERVER_HOST=127.0.0.1 AURORA_SERVER_PORT=9090 ./aurora-api
 让调用方在它们启用时不必改解析逻辑；按「已返回」处理会写出永远不触发的分支。
 `internal/api/handler/classification_test.go` 会检查这一点：表里每一项都必须有
 代码返回其哨兵，或登记在上面的保留名单里。
+
+`AUDIT_PUBLISH_FAILED` 是上表中的一个特例：默认装配不会产生它，只有事件总线无法
+在操作事务内记录事件的兜底装配才可能返回；默认装配的审计写失败是普通
+`INTERNAL_ERROR` 且操作未提交。
 
 ## 健康与指标
 

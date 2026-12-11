@@ -1,6 +1,7 @@
 package token
 
 import (
+	"database/sql"
 	"encoding/base64"
 	"fmt"
 
@@ -34,7 +35,8 @@ func (s *TokenService) Mint(req *MintRequest) (*MintEvent, error) {
 	event := NewMintEvent(req.TokenID, req.To, req.Amount)
 
 	data := fmt.Sprintf("mint|%s|%s", req.TokenID, base64.StdEncoding.EncodeToString(req.To))
-	_, err = s.withBlockTransaction(data, func(r Repository, height int64) error {
+	var captured bool
+	_, err = s.withBlockTransaction(data, func(tx *sql.Tx, r Repository, height int64) error {
 		event.SetBlockHeight(height)
 
 		// Atomic supply increment: closes the TOCTOU window
@@ -54,18 +56,25 @@ func (s *TokenService) Mint(req *MintRequest) (*MintEvent, error) {
 			return err
 		}
 
-		return nil
+		// Capture the audit row on the operation transaction (R15): a failure
+		// rolls back the block, the supply increment and the balance credit, so
+		// a committed mint can never be missing its audit event.
+		var captureErr error
+		captured, captureErr = s.recordEvent(tx, event)
+		return captureErr
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	// The audit event is published only AFTER the transaction commits
-	// (ISS-074). eventBus writes to its own events store, which a token DB
-	// rollback cannot undo, so publishing inside the transaction left a
-	// phantom event behind whenever a later step rolled the mint back.
-	if err := s.eventBus.Publish(event); err != nil {
-		return nil, errdetail.Wrap(ErrAuditPublishFailed, err)
+	// Fallback only: a bus without EventRecorder (in-memory/fake/test wiring)
+	// keeps the post-commit publish contract from ISS-074. The default SQLite
+	// wiring captured the event above, so publishing again would duplicate the
+	// row (and reintroduce the commit→publish crash window).
+	if !captured {
+		if err := s.eventBus.Publish(event); err != nil {
+			return nil, errdetail.Wrap(ErrAuditPublishFailed, err)
+		}
 	}
 
 	return event, nil

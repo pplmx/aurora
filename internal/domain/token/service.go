@@ -3,6 +3,7 @@ package token
 import (
 	"database/sql"
 
+	"github.com/pplmx/aurora/internal/domain/events"
 	"github.com/pplmx/aurora/internal/ledger"
 )
 
@@ -170,15 +171,43 @@ func (s *TokenService) txRepo(tx *sql.Tx) Repository {
 	return s.repo.WithTx(tx)
 }
 
-// withBlockTransaction runs the token mutation and its audit block in one
-// database transaction when the chain supports it. The fallback preserves the
-// legacy best-effort order for in-memory/fake chains without transaction
-// support.
 // withBlockTransaction appends the audit block and applies fn in one
 // transaction, via the chain's own branching (see ledger.AppendWithRecord).
-func (s *TokenService) withBlockTransaction(data string, fn func(repo Repository, height int64) error) (int64, error) {
+// fn receives both the transaction and the repository scoped to it, so it can
+// capture the audit event on the same transaction (R15). For an in-memory/fake
+// chain without transaction support the fallback preserves the legacy
+// best-effort order and fn sees the repository directly.
+func (s *TokenService) withBlockTransaction(data string, fn func(tx *sql.Tx, repo Repository, height int64) error) (int64, error) {
 	return ledger.AppendWithRecord(s.chain, s.txManager, data,
-		func(tx *sql.Tx, height int64) error { return fn(s.txRepo(tx), height) })
+		func(tx *sql.Tx, height int64) error { return fn(tx, s.txRepo(tx), height) })
+}
+
+// withWriteTransaction runs an operation that has no chain block (the allowance
+// mutators) in one database transaction, so the business write and the audit
+// capture commit or roll back together. A nil transaction manager (a
+// hand-built service; NewServiceWithoutTx installs a no-op manager instead)
+// keeps the legacy non-transactional behavior rather than panicking.
+func (s *TokenService) withWriteTransaction(fn func(tx *sql.Tx, repo Repository) error) error {
+	if s.txManager == nil {
+		return fn(nil, s.repo)
+	}
+	return s.txManager.WithTransaction(func(tx *sql.Tx) error { return fn(tx, s.txRepo(tx)) })
+}
+
+// recordEvent writes the event into the operation transaction when the bus
+// supports EventRecorder (the default SQLite wiring). captured=false means the
+// caller still owns the post-commit Publish: the bus is a non-transactional
+// assembly (in-memory/fake/test double) or the transaction manager is a no-op
+// and handed fn a nil transaction.
+func (s *TokenService) recordEvent(tx *sql.Tx, event events.Event) (captured bool, err error) {
+	recorder, ok := s.eventBus.(EventRecorder)
+	if !ok || tx == nil {
+		return false, nil
+	}
+	if err := recorder.RecordInTx(tx, event); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 type CreateTokenRequest struct {

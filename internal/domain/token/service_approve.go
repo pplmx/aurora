@@ -1,6 +1,7 @@
 package token
 
 import (
+	"database/sql"
 	"errors"
 	"math/big"
 
@@ -39,13 +40,28 @@ func (s *TokenService) Approve(req *ApproveRequest) (*ApproveEvent, error) {
 	}
 
 	approval := NewApproval(req.TokenID, req.Owner, req.Spender, req.Amount)
-	if err := s.repo.SaveApproval(approval); err != nil {
+	var (
+		event    *ApproveEvent
+		captured bool
+	)
+	err = s.withWriteTransaction(func(tx *sql.Tx, r Repository) error {
+		if err := r.SaveApproval(approval); err != nil {
+			return err
+		}
+		event = NewApproveEvent(req.TokenID, req.Owner, req.Spender, req.Amount)
+		var captureErr error
+		captured, captureErr = s.recordEvent(tx, event)
+		return captureErr
+	})
+	if err != nil {
 		return nil, err
 	}
 
-	event := NewApproveEvent(req.TokenID, req.Owner, req.Spender, req.Amount)
-	if err := s.eventBus.Publish(event); err != nil {
-		return nil, errdetail.Wrap(ErrAuditPublishFailed, err)
+	// Fallback only: a non-recording bus keeps the post-commit publish contract.
+	if !captured {
+		if err := s.eventBus.Publish(event); err != nil {
+			return nil, errdetail.Wrap(ErrAuditPublishFailed, err)
+		}
 	}
 
 	return event, nil
@@ -80,17 +96,32 @@ func (s *TokenService) IncreaseAllowance(req *AllowanceRequest) (*ApproveEvent, 
 		return nil, err
 	}
 
-	// Atomic primitive: closes the TOCTOU race where two concurrent
-	// IncreaseAllowance(req, +10) calls both read allowance=50, both
-	// compute 60, and both write 60, silently losing one increment.
-	newAmount, err := s.repo.TryAdjustApproval(req.TokenID, req.Owner, req.Spender, req.Amount)
+	var (
+		event    *ApproveEvent
+		captured bool
+	)
+	err = s.withWriteTransaction(func(tx *sql.Tx, r Repository) error {
+		// Atomic primitive: closes the TOCTOU race where two concurrent
+		// IncreaseAllowance(req, +10) calls both read allowance=50, both
+		// compute 60, and both write 60, silently losing one increment.
+		newAmount, err := r.TryAdjustApproval(req.TokenID, req.Owner, req.Spender, req.Amount)
+		if err != nil {
+			return err
+		}
+		event = NewApproveEvent(req.TokenID, req.Owner, req.Spender, newAmount)
+		var captureErr error
+		captured, captureErr = s.recordEvent(tx, event)
+		return captureErr
+	})
 	if err != nil {
 		return nil, err
 	}
 
-	event := NewApproveEvent(req.TokenID, req.Owner, req.Spender, newAmount)
-	if err := s.eventBus.Publish(event); err != nil {
-		return nil, errdetail.Wrap(ErrAuditPublishFailed, err)
+	// Fallback only: see the identical note in Approve.
+	if !captured {
+		if err := s.eventBus.Publish(event); err != nil {
+			return nil, errdetail.Wrap(ErrAuditPublishFailed, err)
+		}
 	}
 	return event, nil
 }
@@ -128,17 +159,32 @@ func (s *TokenService) DecreaseAllowance(req *AllowanceRequest) (*ApproveEvent, 
 	// < 0 was replaced with NewAmount(0).
 	negDelta := &Amount{new(big.Int).Neg(req.Amount.Int)}
 
-	// Atomic primitive: closes the TOCTOU race where two concurrent
-	// DecreaseAllowance(req, -10) calls both read allowance=50, both
-	// compute 40, and both write 40, silently losing one decrement.
-	newAmount, err := s.repo.TryAdjustApproval(req.TokenID, req.Owner, req.Spender, negDelta)
+	var (
+		event    *ApproveEvent
+		captured bool
+	)
+	err = s.withWriteTransaction(func(tx *sql.Tx, r Repository) error {
+		// Atomic primitive: closes the TOCTOU race where two concurrent
+		// DecreaseAllowance(req, -10) calls both read allowance=50, both
+		// compute 40, and both write 40, silently losing one decrement.
+		newAmount, err := r.TryAdjustApproval(req.TokenID, req.Owner, req.Spender, negDelta)
+		if err != nil {
+			return err
+		}
+		event = NewApproveEvent(req.TokenID, req.Owner, req.Spender, newAmount)
+		var captureErr error
+		captured, captureErr = s.recordEvent(tx, event)
+		return captureErr
+	})
 	if err != nil {
 		return nil, err
 	}
 
-	event := NewApproveEvent(req.TokenID, req.Owner, req.Spender, newAmount)
-	if err := s.eventBus.Publish(event); err != nil {
-		return nil, errdetail.Wrap(ErrAuditPublishFailed, err)
+	// Fallback only: see the identical note in Approve.
+	if !captured {
+		if err := s.eventBus.Publish(event); err != nil {
+			return nil, errdetail.Wrap(ErrAuditPublishFailed, err)
+		}
 	}
 	return event, nil
 }

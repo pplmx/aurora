@@ -140,10 +140,15 @@ func Open() (*Container, error) {
 
 	eventReader := sqlite.NewTokenEventReader(eventStore)
 	eventBus := infraevents.NewSyncEventBus()
-	// Token audit events must be persisted on every production path. The
-	// outbox-backed handler parks transient delivery failures for the drainer
-	// started by cmd/api or the desktop runtime.
+	// The audit handler stays subscribed to the sync bus: it is the fallback
+	// delivery path for assemblies whose bus cannot record in a transaction, and
+	// the retry path for pending rows written by older binaries. The outbox
+	// drainer started by cmd/api or the desktop runtime heals those rows.
 	eventBus.SubscribeAll(infraevents.NewAuditHandlerWithOutbox(eventStore, eventStore).Handle)
+	// The token service records its audit event on the token operation's own
+	// SQLite transaction (R15), so tokenRepo and eventStore MUST stay opened on
+	// the same dbPath.
+	auditBus := infraevents.NewTransactionAuditBus(eventBus, eventStore)
 
 	replay, err := infraevents.NewSQLiteReplayProtection(dbPath)
 	if err != nil {
@@ -158,7 +163,7 @@ func Open() (*Container, error) {
 	txManager := sqlite.NewTxManager(tokenRepo.GetDB())
 	c.Chain = chain
 	c.TxManager = txManager
-	c.TokenService = token.NewService(tokenRepo, txManager, eventBus, eventReader, replay, chain)
+	c.TokenService = token.NewService(tokenRepo, txManager, auditBus, eventReader, replay, chain)
 
 	oracleRepo, err := sqlite.NewOracleRepository(dbPath)
 	if err != nil {

@@ -2,6 +2,7 @@ package token
 
 import (
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"fmt"
 
@@ -35,7 +36,8 @@ func (s *TokenService) Burn(req *BurnRequest) (*BurnEvent, error) {
 	event := NewBurnEvent(req.TokenID, req.From, req.Amount)
 
 	data := fmt.Sprintf("burn|%s|%s", req.TokenID, base64.StdEncoding.EncodeToString(req.From))
-	_, err = s.withBlockTransaction(data, func(r Repository, height int64) error {
+	var captured bool
+	_, err = s.withBlockTransaction(data, func(tx *sql.Tx, r Repository, height int64) error {
 		event.SetBlockHeight(height)
 
 		// Atomic balance subtract: closes the TOCTOU race the
@@ -57,16 +59,20 @@ func (s *TokenService) Burn(req *BurnRequest) (*BurnEvent, error) {
 			return err
 		}
 
-		return nil
+		// Capture the audit row on the operation transaction (R15); see Mint.
+		var captureErr error
+		captured, captureErr = s.recordEvent(tx, event)
+		return captureErr
 	})
 	if err != nil {
 		return nil, err
 	}
 
-	// Publish the audit event only after the transaction commits (ISS-074);
-	// see the identical note in Mint.
-	if err := s.eventBus.Publish(event); err != nil {
-		return nil, errdetail.Wrap(ErrAuditPublishFailed, err)
+	// Fallback only: see the identical note in Mint.
+	if !captured {
+		if err := s.eventBus.Publish(event); err != nil {
+			return nil, errdetail.Wrap(ErrAuditPublishFailed, err)
+		}
 	}
 
 	return event, nil

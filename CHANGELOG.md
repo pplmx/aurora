@@ -14,6 +14,15 @@ current instructions.
 
 ### Changed
 
+- **Token audit writes are transactional on the default wiring**: every
+  audited token operation (mint, transfer, transfer-from, burn, approve,
+  increase/decrease allowance) now records its `events` row on the operation's
+  own SQLite transaction, so a committed mutation always has its audit row
+  (R15). Consequently an audit-write failure no longer produces a committed
+  operation reported as `500 AUDIT_PUBLISH_FAILED`: the operation rolls back
+  and returns an ordinary, safely retryable database error. The sentinel, its
+  API/CLI mappings and the `pending_events` outbox stay in place for
+  non-transactional assemblies and for rows written by older binaries.
 - **Published binaries say what they are**: every release asset now carries the
   platform it runs on, so nothing is published as a bare `Aurora.exe`. The six
   CLI builds ship as `aurora-cli-<os>-<arch>[.exe]`, and the portable Windows

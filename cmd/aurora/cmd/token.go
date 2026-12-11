@@ -47,6 +47,10 @@ func newTokenService() (*token.TokenService, func(), error) {
 	// the wrong shape here.
 	eventBus := infraevents.NewSyncEventBus()
 	eventBus.SubscribeAll(infraevents.NewAuditHandlerWithOutbox(eventStore, eventStore).Handle)
+	// Token audit events are recorded on the token operation's transaction
+	// (R15). The subscription above and the DrainOnce below remain for the
+	// fallback path and for pending rows written by older binaries.
+	auditBus := infraevents.NewTransactionAuditBus(eventBus, eventStore)
 
 	replay, err := infraevents.NewSQLiteReplayProtection(dbPath)
 	if err != nil {
@@ -64,7 +68,7 @@ func newTokenService() (*token.TokenService, func(), error) {
 	}
 
 	txManager := sqlite.NewTxManager(repo.GetDB())
-	service := token.NewService(repo, txManager, eventBus, eventReader, replay, chain)
+	service := token.NewService(repo, txManager, auditBus, eventReader, replay, chain)
 	cleanup := func() {
 		// Deliver any audit events this command's publishes parked in the
 		// durable outbox (a transient DB hiccup mid-command). The CLI has no

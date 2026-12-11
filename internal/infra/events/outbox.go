@@ -1,9 +1,12 @@
-// Package events implements the audit outbox: events are written in the same
-// transaction as the change they describe, then delivered by a compensating
-// loop, with a replay path for redelivery.
-//
-// Writing the event with the change is what keeps the log from claiming an
-// operation that rolled back.
+// Package events implements the token audit trail: in the default SQLite
+// wiring the event row is written on the operation's own transaction
+// (SQLiteEventStore.RecordInTx via TransactionAuditBus), so it commits or
+// rolls back with the block/balance/allowance change it describes. The
+// pending_events outbox is the fallback path for buses that cannot record in a
+// transaction and the retry path for rows parked by older binaries: a
+// failed post-commit publish parks the event there, and the drainer delivers it
+// later. Only the fallback path can have "committed but captured post-commit",
+// which is why the outbox still exists.
 package events
 
 import (
