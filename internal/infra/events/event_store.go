@@ -135,6 +135,30 @@ func (e *SQLiteEventStore) Save(event events.Event) error {
 	return err
 }
 
+// RecordInTx writes an event on the caller's transaction, using the same plain
+// INSERT as Save. It is how a token operation makes its audit row commit
+// atomically with the business writes it describes (R15): the caller owns
+// BEGIN/COMMIT, so an error here aborts the whole operation instead of leaving
+// a committed mutation without an audit record. The plain INSERT (rather than
+// INSERT OR IGNORE) is deliberate: SaveIdempotent is the only retry path, and a
+// duplicate event id inside one operation is a programming error that must fail
+// its transaction rather than pass silently.
+//
+// INVARIANT: tx MUST belong to a connection opened on the same SQLite file as
+// the store. Production wiring satisfies it by opening the token repository and
+// the event store on store.Path(); a test that wires two separate files would
+// commit into one database and read from the other.
+func (e *SQLiteEventStore) RecordInTx(tx *sql.Tx, event events.Event) error {
+	if tx == nil {
+		return fmt.Errorf("events: RecordInTx requires an active transaction")
+	}
+	_, err := tx.Exec(`
+		INSERT INTO events (id, event_type, module, agg_id, payload, timestamp)
+		VALUES (?, ?, ?, ?, ?, ?)
+	`, event.ID(), event.EventType(), event.Module(), event.AggregateID(), event.Payload(), event.Timestamp().Unix())
+	return err
+}
+
 // SaveIdempotent is the UNIQUE-safe retry path for the outbox drainer
 // (TASK-119, ISS-111): INSERT OR IGNORE keyed on the event id, so a retried
 // publish that already landed in events — from a previous attempt whose
