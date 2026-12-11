@@ -15,10 +15,9 @@
 ## 1. 统计
 
 - 窗口内筛出 **60 条高风险历史 Bug**（高 55、中 5）；另有 57 条低优先候选未入表。
-- 状态分布：**属性测试 50 条**（阶段 1/7/8/9 的 41 + 阶段 10 的 9），
-  **替代回归测试 7 条**（B008/B016/B021/B023/B030/B067/B111，均为多进程时序、
-  状态码映射表、接线布尔或调用顺序；B111 另有 fix 同提交的直接 CLI 回归），
-  **豁免 3 条**（均已补回归），**间接回归 0 条**。
+- 状态分布：**属性测试 57 条**（阶段 1/7/8/9 的 41 + 阶段 10 的 9 + 阶段 11
+  的 7），**替代回归测试 0 条**，**豁免 3 条**（B003/B048/B099，均已补回归），
+  **间接回归 0 条**。60 条高风险 Bug 全部有属性或豁免+回归覆盖。
 - 覆盖的类别：并发/TOCTOU 7、金额/计数/溢出 7、权限/鉴权/SSRF 10、状态机/生命周期 8、
   幂等/重复提交 3、序列化/反序列化 4、排序/分页/缓存一致性 4、输入边界/校验 5、
   迁移/备份/数据完整性 9、其他 3。
@@ -35,19 +34,19 @@
 | B003 | token      | 并发/TOCTOU          | BEGIN IMMEDIATE 事务内重复 SaveNonce 造成自…                    | —                                                                                                                   | —                                                                                                                    | 豁免（已补测）  |
 | B004 | sqlite     | 并发/TOCTOU          | 并发转账在 SQLite 上直接报 SQLITE_BUSY                          | TestConcurrentTokenTransfersNeverSurfaceSQLiteBusy                                                                  | infra/sqlite/token_tx_concurrency_test.go:TestTokenRepository_WithTransaction_ConcurrentNoSQLiteBusy                 | 属性测试 + 回归 |
 | B005 | token      | 并发/TOCTOU          | 重复 symbol 创建先查后写，两个并发创建都成功                    | TestConcurrentTokenCreatesHaveOneWinner                                                                             | infra/sqlite/token_tx_concurrency_test.go:TestTokenRepository_SaveToken_ConcurrentDuplicateCreate；infra/sqlit…      | 属性测试 + 回归 |
-| B008 | blockchain | 并发/TOCTOU          | 多进程区块高度预留非 DB 权威，追加覆盖已提交块                  | —                                                                                                                   | infra/blockchain/multiprocess_test.go:TestChain_SecondProcessAppend_NoSilentReplace；infra/blockchain/multipro…      | 替代回归        |
+| B008 | blockchain | 并发/TOCTOU          | 多进程区块高度预留非 DB 权威，追加覆盖已提交块                  | TestMultiProcessHeightReservationNeverOverwritesCommittedBlocks                                                     | infra/blockchain/multiprocess_test.go:TestChain_SecondProcessAppend_NoSilentReplace；infra/blockchain/multipro…      | 属性测试 + 回归 |
 | B011 | token      | 并发/TOCTOU          | 转账前余额预检与原子扣减不同快照，并发充值后误报余额不足        | TestConcurrentSpendsCannotOverdraw                                                                                  | domain/token/service_test.go:TestTransferFrom_InsufficientAllowance；domain/token/service_test.go:TestTransfer…      | 属性测试 + 回归 |
 | B013 | lottery    | 金额/计数/溢出       | VRF 验证未真正绑定输出与公钥，可伪造通过                        | TestVRFProofsRoundTripAndRejectTampering                                                                            | domain/lottery/vrf_test.go:TestVRFVerify_RejectsForgedOutputNoSecret；domain/lottery/vrf_test.go:TestVRFVerify…      | 属性测试 + 回归 |
-| B016 | api        | 金额/计数/溢出       | 负 decimals 映射为 500                                          | —                                                                                                                   | api/handler/helpers_test.go:TestClassifyError_TokenDecimalsInvalid；api/handler/helpers_test.go:TestClassifyEr…      | 替代回归        |
+| B016 | api        | 金额/计数/溢出       | 负 decimals 映射为 500                                          | TestTokenDecimalsBoundaryIsAClientError                                                                             | api/handler/helpers_test.go:TestClassifyError_TokenDecimalsInvalid；api/handler/helpers_test.go:TestClassifyEr…      | 属性测试 + 回归 |
 | B018 | lottery    | 金额/计数/溢出       | lottery 记录 ID 非确定性，verify 绑定错记录                     | TestRecordIDsAreDeterministicAndDerived                                                                             | app/lotteryapp/portability_test.go:TestImportRecords_RejectsRecordIDNotDerivedFromEvidence；app/lotteryapp/ver…      | 属性测试 + 回归 |
 | B020 | token      | 金额/计数/溢出       | Amount 整数字段未初始化时 Cmp panic                             | TestAmountComparisonIsATotalOrder                                                                                   | domain/token/entity_test.go:TestAmount_Cmp                                                                           | 属性测试 + 回归 |
-| B021 | token      | 金额/计数/溢出       | 供应量溢出返回 500 而非客户端错误                               | —                                                                                                                   | api/token_nft_smoke_test.go:TestTokenMint_Smoke_SupplyOverflowIsAClientError；infra/sqlite/token_repo_test.go:…      | 替代回归        |
+| B021 | token      | 金额/计数/溢出       | 供应量溢出返回 500 而非客户端错误                               | TestMintSupplySaturationIsAClientError                                                                              | api/token_nft_smoke_test.go:TestTokenMint_Smoke_SupplyOverflowIsAClientError；infra/sqlite/token_repo_test.go:…      | 属性测试 + 回归 |
 | B022 | token      | 金额/计数/溢出       | 首次授权减少 allowance 存成负数                                 | TestTokenAllowanceAdjustmentsSaturate                                                                               | infra/sqlite/token_repo_test.go:TestTokenRepository_TryAdjustApproval_DecreaseOnFirstTouch；infra/sqlite/token…      | 属性测试 + 回归 |
-| B023 | token      | 金额/计数/溢出       | 余额饱和返回 500 而非客户端错误                                 | —                                                                                                                   | infra/sqlite/token_repo_test.go:TestTokenRepository_TryAddBalance_OverflowRejected                                   | 替代回归        |
+| B023 | token      | 金额/计数/溢出       | 余额饱和返回 500 而非客户端错误                                 | TestTransferCreditSaturationIsAClientError                                                                          | infra/sqlite/token_repo_test.go:TestTokenRepository_TryAddBalance_OverflowRejected                                   | 属性测试 + 回归 |
 | B024 | api        | 权限/鉴权/SSRF       | CORS 通配符允许跨域读取内嵌 API key 的 HTML                     | TestCORSOnlyEchoesExactlyAllowlistedOrigins                                                                         | api/middleware/middleware_test.go:TestCORS_AllowedOrigin_Echoed；api/middleware/middleware_test.go:TestCORS_Di…      | 属性测试 + 回归 |
 | B025 | oracle     | 权限/鉴权/SSRF       | 源 URL 主机只在保存时校验，fetch 时不重验                       | TestFetchRevalidatesSourceURLAgainstSSRF                                                                            | app/oracleapp/usecase_test.go:TestFetchDataUseCase_SSRFBlockedAtFetch；domain/oracle/service_test.go:TestValid…      | 属性测试 + 回归 |
 | B027 | ratelimit  | 权限/鉴权/SSRF       | 限流按可伪造的转发头分桶，可轮换绕过                            | TestRateLimitKeysOnTheSocketPeerNotForwardedHeaders / TestRateLimitTrustedProxyKeepsPerClientBudgets                | api/middleware/ratelimit_test.go:TestRateLimit_RejectsSpoofedForwardedHeaderRotation                                 | 属性测试 + 回归 |
-| B030 | api        | 权限/鉴权/SSRF       | API server 未读取 AURORA_API_KEY 且未订阅审…                    | —                                                                                                                   | api/token_audit_test.go:TestTokenAudit_TransferAppearsInHistoryOverHTTP；config/config_test.go:TestLoad_APIKey…      | 替代回归        |
+| B030 | api        | 权限/鉴权/SSRF       | API server 未读取 AURORA_API_KEY 且未订阅审…                    | TestConfiguredAPIKeyAndAuditSubscriptionAreWired                                                                    | api/token_audit_test.go:TestTokenAudit_TransferAppearsInHistoryOverHTTP；config/config_test.go:TestLoad_APIKey…      | 属性测试 + 回归 |
 | B031 | backup     | 权限/鉴权/SSRF       | 备份元数据中的 database 名可路径穿越                            | TestArchiveDatabaseNameNeverEscapesTheArchive                                                                       | infra/backup/restore_test.go:TestRestore_PathTraversalDatabaseName；infra/backup/restore_test.go:TestVerify_Pa…      | 属性测试 + 回归 |
 | B034 | security   | 权限/鉴权/SSRF       | SSRF 只在保存时校验，拨号时可被 DNS rebinding 绕过              | TestDialGuardBlocksEveryBlockedLiteral                                                                              | infra/http/fetcher_dial_guard_test.go:TestCheckDialDestination_AllowsTrustedProxyEndpoint；infra/http/fetcher_…      | 属性测试 + 回归 |
 | B036 | security   | 权限/鉴权/SSRF       | CLI/API 日志权限过宽，可能泄露密钥                              | TestInitTightensGeneratedPreExistingLogPermissions                                                                  | logger/permissions_unix_test.go:TestInit_FileLoggerRepairsExistingLoosePermissions；logger/permissions_unix_te…      | 属性测试 + 回归 |
@@ -65,7 +64,7 @@
 | B062 | lottery    | 幂等/重复提交        | lottery 导入用 INSERT OR REPLACE 覆盖已有 …                     | TestLotteryImportIsIdempotentAcrossReimports                                                                        | cmd/aurora/cmd/lottery_test.go:TestLotteryImport_AllowsFreshValidImport；cmd/aurora/cmd/lottery_test.go:TestLo…      | 属性测试 + 回归 |
 | B063 | token      | 幂等/重复提交        | 已提交 token 操作因审计发布失败被报告为失败，客户端重试造成重复 | TestAuditPublishFailureKeepsExactlyOneCommittedMutation                                                             | domain/token/service_test.go:TestAuditPublishFailure_OpStillCommits；cmd/aurora/cmd/root_test.go:TestFormatCLI…      | 属性测试 + 回归 |
 | B064 | backup     | 幂等/重复提交        | 恢复未绑定已校验字节，校验后可被替换                            | TestRestoreBindsStagedCopyToVerifiedBytes                                                                           | infra/backup/backup_test.go:TestBackupService_Verify_RejectsChecksumConsistentNonDatabase；infra/backup/staged…      | 属性测试 + 回归 |
-| B067 | lottery    | 序列化/反序列化      | 链上审计块在验证前序列化，verified 恒为 false                   | —                                                                                                                   | app/lotteryapp/usecase_test.go:TestCreateLotteryUseCase_Execute                                                      | 替代回归        |
+| B067 | lottery    | 序列化/反序列化      | 链上审计块在验证前序列化，verified 恒为 false                   | TestLotteryAuditBlockCarriesTheVerifiedDecision                                                                     | app/lotteryapp/usecase_test.go:TestCreateLotteryUseCase_Execute                                                      | 属性测试 + 回归 |
 | B069 | oracle     | 序列化/反序列化      | oracle 精确 JSON 数字被转 float 丢精度                          | TestExtractByPathPreservesGeneratedNumberLexemes / TestFetcherPreservesGeneratedLargeNumbers                        | infra/http/fetcher_test.go:TestExtractByPath_BooleanValue；infra/http/fetcher_test.go:TestExtractByPath_Preser…      | 属性测试 + 回归 |
 | B071 | token      | 序列化/反序列化      | token 审计 payload 中 key 未编码                                | TestAuditPayloadsEncodeGeneratedKeys                                                                                | domain/token/service_test.go:TestWritePayloadsArePrintable                                                           | 属性测试 + 回归 |
 | B072 | nft        | 序列化/反序列化      | NFT mint owner 审计字段未编码                                   | TestNFTMintPayloadEncodesGeneratedOwner                                                                             | domain/nft/service_test.go:TestNFTService_MintPayloadIsPrintable；domain/nft/service_test.go:TestNFTService_Ve…      | 属性测试 + 回归 |
@@ -88,7 +87,7 @@
 | B100 | backup     | 迁移/备份/数据完整性 | 恢复的数据库副本权限过宽                                        | TestRestoreKeepsGeneratedDatabaseCopiesPrivate                                                                      | infra/backup/backup_permissions_unix_test.go:TestBackupService_RestoreKeepsDatabaseCopiesPrivate；infra/backup…      | 属性测试 + 回归 |
 | B103 | backup     | 迁移/备份/数据完整性 | 多库 restore 中途失败留下部分恢复                               | TestMultiDatabaseRestoreIsAllOrNothing                                                                              | infra/backup/restore_test.go:TestRestore_PostPromotionFailureRollsBackLiveDB；infra/backup/restore_test.go:Tes…      | 属性测试 + 回归 |
 | B110 | config     | 其他                 | cmd/api 不读 config/aurora.toml                                 | TestConfigPrecedenceEnvFileDefaults                                                                                 | config/config_test.go:TestLoad_EnvKeyStillWinsWithConfigFilePresent；config/config_test.go:TestLoad_MalformedC…      | 属性测试 + 回归 |
-| B111 | cli        | 其他                 | CLI 未接审计 handler，token 操作不落历史                        | —                                                                                                                   | cmd/aurora/cmd/token_test.go:TestTokenHistory_HappyPath（fix 26f8caaf 同提交，CLI transfer 后 history 必须出现该行） | 替代回归        |
+| B111 | cli        | 其他                 | CLI 未接审计 handler，token 操作不落历史                        | TestCLITokenOperationsLandInHistory                                                                                 | cmd/aurora/cmd/token_test.go:TestTokenHistory_HappyPath（fix 26f8caaf 同提交，CLI transfer 后 history 必须出现该行） | 属性测试 + 回归 |
 | B116 | token      | 其他                 | token 读路径把不存在的 token 当成零余额/空历史                  | TestUnknownTokenReadsFailClosed                                                                                     | domain/token/service_test.go:TestReadPaths_UnknownToken；domain/token/service_test.go:TestGetBalance                 | 属性测试 + 回归 |
 
 ## 3. 豁免与缺口
@@ -103,19 +102,21 @@
 
 ### 3.2 结构性缺口
 
-- **多进程账本高度**（B008/B010）：现有 `multiprocess_test.go` 是替代回归测试；
-  属性测试跑在单进程，无法替代真实双进程场景。
+- **多进程账本高度**（B008/B010）：B008 已在阶段 11 补双句柄多进程属性
+  （`TestMultiProcessHeightReservationNeverOverwritesCommittedBlocks`）；B010
+  不在本表 60 条内。
 - **审计事件恰好一次/回滚不产生幻影事件**（B001/B063）：阶段 8 已补属性测试
   （可控事件总线故障注入），现有回归保留；I18 另由 `Outbox.tla` 形式化（条件保证）。
-- **API 状态码分类**（B016/B021/B023）：属于 HTTP 表示层契约，现有表驱动 handler
-  测试覆盖；B082/B085/B086/B088 已在阶段 7 补属性测试（见
-  [phase7-properties.md](phase7-properties.md)），其余状态码映射仍以回归为准。
+- **API 状态码分类**（B016/B021/B023）：阶段 11 已补属性测试（生成边界值，
+  断言客户端错误且绝不 500）；B082/B085/B086/B088 在阶段 7 已补属性。
 - **桌面 UI 行为**（B117 等）：Web UI 已删除；窗口行为由 `just desktop-check` 与
   截图脚本覆盖，不做属性测试。
-- **B111（CLI 未接审计 handler）**：已有直接 CLI 回归
-  `TestTokenHistory_HappyPath`（同一 fix 提交 26f8caaf 加入：real `token create` →
-  mint → transfer 后，`token history` 必须报告 1 行且金额为 50）；此前映射表把它
-  误记为间接，2026-12-11 复核更正，不再是缺口。
+- **B111（CLI 未接审计 handler）**：已有直接 CLI 回归 `TestTokenHistory_HappyPath`，
+  阶段 11 又补生成属性 `TestCLITokenOperationsLandInHistory`（随机金额/收件人，
+  history --json 精确匹配）；不再是缺口。
+
+**阶段 11 后：** 60 条高风险 Bug 中 57 条有属性 + 回归，3 条豁免均有独立回归；
+0 条仅回归。该表的“结构性缺口”仅剩产品/工装边界（桌面 UI 等），不再是 Bug 覆盖缺口。
 
 ## 4. 复现方式
 
