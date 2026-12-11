@@ -293,11 +293,6 @@ func (r *VotingRepository) GetVotesByCandidate(candidateID string) ([]*voting.Vo
 	return votes, rows.Err()
 }
 
-// CountVotesBySession counts the claim-winning ballots for one candidate in
-// one session. This is the source of truth for the results API:
-// candidates.vote_count is a global lifetime tally and must not leak across
-// sessions (ISS-299). Historical duplicate vote rows remain in the audit trail
-// but only their earliest claim owner is eligible for the tally.
 // CountVotesBySessionGrouped returns the per-candidate tally for one session in
 // a single scan. The per-candidate CountVotesBySession query re-reads the whole
 // session claim set once per candidate, so a results page with C candidates did
@@ -331,6 +326,11 @@ func (r *VotingRepository) CountVotesBySessionGrouped(sessionID string) (map[str
 	return counts, nil
 }
 
+// CountVotesBySession counts the claim-winning ballots for one candidate in
+// one session. This is the source of truth for the results API:
+// candidates.vote_count is a global lifetime tally and must not leak across
+// sessions (ISS-299). Historical duplicate vote rows remain in the audit trail
+// but only their earliest claim owner is eligible for the tally.
 func (r *VotingRepository) CountVotesBySession(sessionID, candidateID string) (int, error) {
 	var count int
 	err := r.q().QueryRow(

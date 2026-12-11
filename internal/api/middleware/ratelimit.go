@@ -104,7 +104,6 @@ func (l *FixedWindowLimiter) sweepExpired(now time.Time) {
 	}
 }
 
-// Reset clears all tracked state (mostly useful for tests).
 type peerIPKey struct{}
 
 // PeerIP returns middleware that records the socket-level peer address in the

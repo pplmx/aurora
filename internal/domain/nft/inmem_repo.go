@@ -143,9 +143,6 @@ func (r *inmemRepo) GetNFTsByOwner(owner []byte, limit, offset int) ([]*NFT, err
 	return result, nil
 }
 
-// ListNFTs returns every NFT, paged like GetNFTsByOwner, newest first. The
-// order is write order (the SQLite repo's rowid), reversed, so a test that
-// lists assets sees the same sequence the API serves.
 // ListMatchingNFTs filters the in-memory collection the way storage does, by id
 // and name, so callers see one behaviour whichever repository backs them.
 func (r *inmemRepo) ListMatchingNFTs(term string, limit, offset int) ([]*NFT, error) {
@@ -177,6 +174,9 @@ func (r *inmemRepo) ListMatchingNFTs(term string, limit, offset int) ([]*NFT, er
 	return matching, nil
 }
 
+// ListNFTs returns every NFT, paged like GetNFTsByOwner, newest first. The
+// order is write order (the SQLite repo's rowid), reversed, so a test that
+// lists assets sees the same sequence the API serves.
 func (r *inmemRepo) ListNFTs(limit, offset int) ([]*NFT, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
