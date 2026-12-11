@@ -274,10 +274,12 @@ race 检测：
 
 ## 4. 死代码与依赖分析摘要
 
-完整清单见阶段 0 的独立分析（`/tmp/aurora-baseline/deadcode-report.md`，属本地证据），
-以下为进入阶段 2 的候选摘要。判定标准沿用
+完整清单、证据命令与三档分类见
+[phase0-deadcode.md](phase0-deadcode.md)，判定标准沿用
 [ablation.md](../ablation.md)：导出符号在 `internal/`、`cmd/`、`desktop/`、`e2e/` 的
-非测试代码中是否有真实调用者。
+非测试代码中是否有真实调用者。核心结论：**未用依赖 0 个**；函数级生产死代码只剩
+`FixedWindowLimiter.Reset`（5 行）与 desktop `colonText`（4 行）；最大可评审项是
+生产零引用的事件类型模型（326 行）与未接线的 i18n 语言文件功能（38 行）。
 
 ### 4.1 依赖
 
@@ -293,8 +295,9 @@ race 检测：
 | 需评审（导出 API、事件 getter）         | `domain/events` 中无人读取的 getter、`NewCastVoteUseCaseWithoutTx`               | 查调用点/兼容性后决定             |
 | 不可删（接口实现、桌面使用）            | `container.Services` 访问器、`api.Server.Services/MetricsHandler`、`events` 类型 | 保留；`deadcode` 对接口分发会误报 |
 
-**规模判断：** 候选以几十到几百行计，远低于生产代码的 50%（约 24.5k 行）。阶段 2
-将删除全部有证据项，并把“剩余不可删原因”逐类列出；不会为了达到比例删除可达功能。
+**规模判断：** 确定安全约 9 行，需评审约 427 行（生产代码的 0.9%），远低于 50%
+（约 24.5k 行）。阶段 2 将删除全部有证据项，并把“剩余不可删原因”逐类列出；不会为了
+达到比例删除可达功能或测试。
 
 ## 5. 门禁 0 验收
 
