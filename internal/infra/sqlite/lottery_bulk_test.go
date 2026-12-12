@@ -412,10 +412,11 @@ func TestLotteryBulkSaveBatchCommitsRowsAndDDLTogether(t *testing.T) {
 	assert.Equal(t, base, indexed)
 }
 
-// TestLotterySaveBatchRouting pins the path-selection rule: only a pool-backed
-// repository with the index and at least ftsBulkMinRecords records takes the
-// bulk path; small chunks and WithTx-scoped repositories keep the per-record
-// path whose commit/rollback behaviour the import fallback was tested against.
+// TestLotterySaveBatchRouting pins the path-selection rule: a repository with
+// the index and at least ftsBulkMinRecords records takes the bulk path, whether
+// it opens its own transaction or inherits a caller's; small chunks and
+// repositories without the index keep the per-record path whose commit/rollback
+// behaviour the import fallback was tested against.
 func TestLotterySaveBatchRouting(t *testing.T) {
 	repo := openBulkTestRepository(t)
 	large := bulkLotteryRecords("route", ftsBulkMinRecords)
@@ -424,10 +425,22 @@ func TestLotterySaveBatchRouting(t *testing.T) {
 	assert.True(t, repo.usesBulkFTSBatch(large), "16 records on a pool-backed indexed repository")
 	assert.False(t, repo.usesBulkFTSBatch(small), "15 records stay on the per-record path")
 	assert.False(t, repo.usesBulkFTSBatch(nil), "an empty chunk opens no bulk transaction")
-	assert.False(t, repo.WithTx(nil).(*LotteryRepository).usesBulkFTSBatch(large),
-		"a WithTx-scoped repository must not run DDL in the caller's transaction")
 	assert.False(t, (&LotteryRepository{db: repo.GetDB()}).usesBulkFTSBatch(large),
 		"a repository without the index keeps the per-record path")
+
+	// A caller-transaction handle inherits the pool's index as write
+	// capability: it may lift the triggers inside a savepoint of tx. The
+	// rollback immediately after the checks keeps the write lock from blocking
+	// the pool-backed calls below.
+	tx, err := repo.GetDB().Begin()
+	require.NoError(t, err)
+	scoped := repo.WithTx(tx).(*LotteryRepository)
+	assert.True(t, scoped.usesBulkFTSBatch(large),
+		"a caller-transaction handle whose pool built the index may run the bulk writer")
+	assert.False(t, scoped.usesBulkFTSBatch(small), "15 records stay on the per-record path in tx")
+	assert.False(t, (&LotteryRepository{db: repo.GetDB(), exec: tx}).usesBulkFTSBatch(large),
+		"a caller-transaction handle without the pool's index keeps the per-record path")
+	require.NoError(t, tx.Rollback())
 
 	// Both branches still satisfy the same contract.
 	require.NoError(t, repo.SaveBatch(small))
@@ -439,16 +452,17 @@ func TestLotterySaveBatchRouting(t *testing.T) {
 	assertLotterySearchMatchesOracle(t, repo, []string{"Bulk-route"})
 }
 
-// TestLotterySaveBatchWithTxLargeChunk covers the WithTx fallback with a chunk
-// that would take the bulk path on the pool: the writes join the caller's
-// transaction and commit or roll back with it, never opening their own.
+// TestLotterySaveBatchWithTxLargeChunk covers the caller-transaction bulk path:
+// the writes join the caller's transaction and commit or roll back with it,
+// never opening their own.
 func TestLotterySaveBatchWithTxLargeChunk(t *testing.T) {
 	repo := openBulkTestRepository(t)
 	records := bulkLotteryRecords("caller", 20)
 
 	require.NoError(t, repo.WithTransaction(func(tx *sql.Tx) error {
 		scoped := repo.WithTx(tx).(*LotteryRepository)
-		require.False(t, scoped.usesBulkFTSBatch(records))
+		require.True(t, scoped.usesBulkFTSBatch(records),
+			"the caller-transaction handle must take the bulk path and restore the triggers")
 		return scoped.SaveBatch(records)
 	}))
 	base, indexed := lotteryRowCounts(t, repo.GetDB())

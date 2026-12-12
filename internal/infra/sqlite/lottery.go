@@ -3,6 +3,7 @@ package sqlite
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -41,6 +42,13 @@ type LotteryRepository struct {
 	// The zero value (including WithTx copies) falls back to LIKE, so a
 	// transaction-scoped repository never assumes an index it did not create.
 	ftsAvailable bool
+	// ftsBulkWritable is set on a WithTx copy whose pool installed the search
+	// index. It reports that the trigger-lifted writer can restore the schema
+	// inside the caller's transaction, so SaveBatch may run one chunk that way.
+	// It is deliberately separate from ftsAvailable: the search path's index
+	// probe reads the pool connection and cannot see the transaction's
+	// uncommitted rows, so reads through the copy keep taking the LIKE path.
+	ftsBulkWritable bool
 }
 
 // lotteryNewestFirst is the one ordering every newest-first lottery read uses.
@@ -100,8 +108,19 @@ func (r *LotteryRepository) q() lotteryExec {
 }
 
 // WithTx returns a repository whose operations participate in tx.
+//
+// The copy inherits the pool's search-index knowledge as write capability only:
+// SaveBatch may lift the index maintenance triggers inside tx and restore them
+// before returning, while ListMatching still takes the LIKE path because its
+// index probe reads the pool and would not see the transaction's uncommitted
+// rows.
 func (r *LotteryRepository) WithTx(tx *sql.Tx) lottery.Repository {
-	return &LotteryRepository{db: r.db, dbPath: r.dbPath, exec: tx}
+	return &LotteryRepository{
+		db:              r.db,
+		dbPath:          r.dbPath,
+		exec:            tx,
+		ftsBulkWritable: r.ftsAvailable,
+	}
 }
 
 // WithTransaction runs fn in one write transaction on the repository's DB.
@@ -195,10 +214,16 @@ func (r *LotteryRepository) Save(record *lottery.LotteryRecord) error {
 // lotteryapp.ImportRecords probes for; Save and the SQL it issues are unchanged.
 //
 // A repository scoped to a caller transaction with WithTx writes through that
-// executor and leaves commit/rollback to the enclosing WithTransaction. A
-// pool-backed repository opens one transaction for the whole batch and rolls it
-// back on the first write error, so a caller can safely replay the document on
-// the per-record path when this returns an error.
+// executor and leaves commit/rollback to the enclosing WithTransaction. When
+// the pool installed the search index and the chunk is large enough, that chunk
+// runs the same trigger-lifted writer inside a savepoint of the caller's
+// transaction; a failure rolls the savepoint back (rows and trigger DDL
+// together) before this returns, so the caller's transaction is unchanged by
+// the failed call and later trigger-maintained writes still work if it commits.
+// Otherwise the chunk takes the per-record path. A pool-backed repository opens
+// one transaction for the whole batch and rolls it back on the first write
+// error, so a caller can safely replay the document on the per-record path when
+// this returns an error.
 //
 // A pool-backed repository that built its search index writes chunks of at
 // least ftsBulkMinRecords records with the FTS maintenance triggers lifted for
@@ -206,31 +231,40 @@ func (r *LotteryRepository) Save(record *lottery.LotteryRecord) error {
 // cleared, the chunk is written with prepared statements, the index is filled
 // once for the chunk, and the triggers are recreated before the commit. The
 // committed rows match the per-record path byte for byte. Small chunks,
-// WithTx-scoped repositories and repositories without the index keep using the
-// per-record path, whose all-or-nothing contract every caller already relies
-// on.
+// caller-transaction handles that did not inherit the pool's index, and
+// repositories without the index keep using the per-record path, whose
+// all-or-nothing contract every caller already relies on.
 func (r *LotteryRepository) SaveBatch(records []*lottery.LotteryRecord) error {
-	if r.usesBulkFTSBatch(records) {
-		return r.saveLotteryBatchBulk(records)
+	if !r.usesBulkFTSBatch(records) {
+		return r.saveLotteryBatchPerRecord(records)
 	}
-
-	return r.saveLotteryBatchPerRecord(records)
+	if tx, ok := r.exec.(*sql.Tx); ok {
+		return r.saveLotteryBatchBulkInTx(tx, records)
+	}
+	return r.saveLotteryBatchBulk(records)
 }
 
 // usesBulkFTSBatch reports whether SaveBatch should lift the triggers for this
-// chunk instead of writing it row by row. The bulk path needs the repository's
-// own connection (a WithTx-scoped repository writes through the caller's
-// transaction and never opens DDL inside it), the search index, and enough
-// records for the fixed trigger DDL cost to pay off.
+// chunk instead of writing it row by row. Both handle kinds can take it: a
+// pool-backed repository opens its own transaction, and a WithTx-scoped
+// repository whose pool built the index runs the chunk inside a savepoint of
+// the caller's transaction. The index must exist and the chunk must be large
+// enough for the fixed trigger DDL cost to pay off.
 func (r *LotteryRepository) usesBulkFTSBatch(records []*lottery.LotteryRecord) bool {
-	return r.exec == nil && r.ftsAvailable && len(records) >= ftsBulkMinRecords
+	if len(records) < ftsBulkMinRecords {
+		return false
+	}
+	if r.exec == nil {
+		return r.ftsAvailable
+	}
+	_, isTx := r.exec.(*sql.Tx)
+	return isTx && r.ftsBulkWritable
 }
 
 // saveLotteryBatchPerRecord is the original batch path: every record goes
 // through saveLotteryRecord and the triggers maintain the index row by row. It
-// is used for WithTx-scoped repositories, repositories without the search
-// index, and chunks below ftsBulkMinRecords, where the fixed DDL cost of the
-// bulk path outweighs the trigger savings.
+// is used for chunks below ftsBulkMinRecords, repositories without the search
+// index, and caller-transaction handles that did not inherit the pool's index.
 func (r *LotteryRepository) saveLotteryBatchPerRecord(records []*lottery.LotteryRecord) error {
 	if r.exec != nil {
 		for _, record := range records {
@@ -268,6 +302,47 @@ func (r *LotteryRepository) saveLotteryBatchBulk(records []*lottery.LotteryRecor
 		return err
 	}
 	return tx.Commit()
+}
+
+// lotteryBulkSavepoint scopes one trigger-lifted chunk inside a caller's
+// transaction. A savepoint is how the chunk's rows and its trigger DDL are
+// undone together without rolling back the caller's earlier work: SQLite rolls
+// schema changes back to a savepoint exactly like row changes.
+const lotteryBulkSavepoint = "aurora_lottery_bulk_fts"
+
+// saveLotteryBatchBulkInTx writes one chunk through the caller's transaction.
+// It commits and rolls back nothing; the caller's WithTransaction still owns
+// the transaction. The savepoint makes the call itself all-or-nothing: on
+// success the chunk's rows and the restored triggers join the caller's
+// transaction, and on failure the transaction returns to the state it had
+// before the call. That is why a caller that ignores the returned error and
+// commits anyway cannot publish a schema without the maintenance triggers —
+// which would silently break the search index for every later write.
+func (r *LotteryRepository) saveLotteryBatchBulkInTx(tx *sql.Tx, records []*lottery.LotteryRecord) error {
+	if _, err := tx.Exec("SAVEPOINT " + lotteryBulkSavepoint); err != nil {
+		return fmt.Errorf("open lottery bulk savepoint: %w", err)
+	}
+	if err := bulkSaveLotteryRecords(tx, records); err != nil {
+		return abandonLotteryBulkSavepoint(tx, err)
+	}
+	if _, err := tx.Exec("RELEASE " + lotteryBulkSavepoint); err != nil {
+		return abandonLotteryBulkSavepoint(tx, fmt.Errorf("release lottery bulk savepoint: %w", err))
+	}
+	return nil
+}
+
+// abandonLotteryBulkSavepoint rolls the caller's transaction back to the state
+// before the bulk chunk and releases the savepoint. Both statements run in the
+// caller's transaction, so the restore is part of whatever the caller commits
+// or rolls back next.
+func abandonLotteryBulkSavepoint(tx *sql.Tx, cause error) error {
+	if _, err := tx.Exec("ROLLBACK TO " + lotteryBulkSavepoint); err != nil {
+		return errors.Join(cause, fmt.Errorf("roll back lottery bulk savepoint: %w", err))
+	}
+	if _, err := tx.Exec("RELEASE " + lotteryBulkSavepoint); err != nil {
+		return errors.Join(cause, fmt.Errorf("release lottery bulk savepoint: %w", err))
+	}
+	return cause
 }
 
 const (
