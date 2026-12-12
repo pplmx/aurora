@@ -50,6 +50,21 @@ func auditTestKeys(t *testing.T) (token.PublicKey, token.PrivateKey, token.Publi
 	return token.PublicKey(ownerPublic), token.PrivateKey(ownerPrivate), token.PublicKey(recipientPublic)
 }
 
+// TestDefaultWiringUsesTransactionalAuditRecorder pins the capability the two
+// behavioural tests below infer from their outcome. A plain SyncEventBus still
+// leaves exactly one events row (its audit handler writes it after the commit),
+// so a success-path assertion alone would not notice the wiring regressing to
+// the fallback; this asserts the property that keeps the commit->publish crash
+// window closed instead.
+func TestDefaultWiringUsesTransactionalAuditRecorder(t *testing.T) {
+	c := openAuditTestContainer(t)
+
+	svc, ok := c.TokenService.(*token.TokenService)
+	require.True(t, ok, "the container must expose the concrete token service")
+	require.True(t, svc.RecordsAuditInTx(),
+		"container.Open must wire the TransactionAuditBus; a plain SyncEventBus selects the post-commit fallback")
+}
+
 func countContainerRows(t *testing.T, db *sql.DB, query string, args ...any) int {
 	t.Helper()
 	var count int

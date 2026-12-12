@@ -160,6 +160,31 @@ func NewServiceWithoutTx(repo TransactableRepository, eventBus EventBus, eventRe
 	return NewService(repo, noOpTxManager{}, eventBus, eventReader, replay, chain)
 }
 
+// RecordsAuditInTx reports whether this service persists its audit events on
+// the operation's own SQLite transaction: the bus must provide the optional
+// EventRecorder capability and the transaction manager must be a real one
+// (NewServiceWithoutTx installs a no-op manager that always hands a nil
+// transaction, so the fallback would run instead).
+//
+// Both production roots -- container.Open for the API server and the desktop
+// runtime, newTokenService for the CLI -- wire that pair, so the post-commit
+// Publish fallback is unreachable in shipped binaries. Their wiring tests
+// assert this method so a future assembly cannot silently select the fallback
+// and reopen the R15 commit->publish crash window. The fallback itself is
+// deliberately kept for tests and assemblies without a SQL transaction
+// manager.
+func (s *TokenService) RecordsAuditInTx() bool {
+	if s.txManager == nil {
+		return false
+	}
+	switch s.txManager.(type) {
+	case noOpTxManager, *noOpTxManager:
+		return false
+	}
+	_, recorder := s.eventBus.(EventRecorder)
+	return recorder
+}
+
 // txRepo returns the repository scoped to the given transaction when one is
 // active, otherwise the service's default repository. Every state mutation
 // performed inside a WithTransaction callback MUST go through txRepo so the
@@ -198,7 +223,8 @@ func (s *TokenService) withWriteTransaction(fn func(tx *sql.Tx, repo Repository)
 // supports EventRecorder (the default SQLite wiring). captured=false means the
 // caller still owns the post-commit Publish: the bus is a non-transactional
 // assembly (in-memory/fake/test double) or the transaction manager is a no-op
-// and handed fn a nil transaction.
+// and handed fn a nil transaction. RecordsAuditInTx exposes the same
+// distinction to the composition roots' wiring tests.
 func (s *TokenService) recordEvent(tx *sql.Tx, event events.Event) (captured bool, err error) {
 	recorder, ok := s.eventBus.(EventRecorder)
 	if !ok || tx == nil {

@@ -38,6 +38,22 @@ func countCLIRows(t *testing.T, db *sql.DB, query string, args ...any) int {
 	return count
 }
 
+// TestCLITokenServiceUsesTransactionalAuditRecorder pins the CLI root the same
+// way the container's test pins the API/desktop root: newTokenService must hand
+// token.NewService the TransactionAuditBus. A plain sync bus would still write
+// the events row through the subscribed audit handler, but only after the
+// business transaction committed -- the R15 window this wiring closes.
+func TestCLITokenServiceUsesTransactionalAuditRecorder(t *testing.T) {
+	withTempDir(t, func(t *testing.T) {
+		service, cleanup, err := newTokenService()
+		require.NoError(t, err)
+		t.Cleanup(cleanup)
+
+		require.True(t, service.RecordsAuditInTx(),
+			"newTokenService must wire the TransactionAuditBus, not the plain sync bus")
+	})
+}
+
 // TestCLITokenWritesCaptureAuditInOperationTransaction drives the real CLI
 // commands and verifies the events rows are committed with the writes: both a
 // block operation (transfer) and an allowance operation (approve) leave exactly
