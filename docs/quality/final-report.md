@@ -187,5 +187,7 @@ lottery 100k 的 225x 在 bench/ 缺配对 LIKE 臂，只能判方向。详见
    守卫；删除无效的 `viper.AutomaticEnv()`，环境面钉在 3 个显式变量。
 
 阶段 16 代码最终门禁：`just verify` 通过（3m59s，load 56–85）、`just race`
-通过（3m15s）、10k 导入复跑 1.407s、桌面 race 见提交说明；全部本地提交未推送，
-`main` 相对 `origin/main` ahead 78、behind 0、工作区干净。**未执行 `git push`。**
+通过（3m15s）、10k 导入复跑 1.407s；全量桌面 race 在外部 load 86 下失败于
+`TestBackgroundBurnReturnsFocusAfterCompletion`，该测试定向 3 次通过，第二次
+load 179 时取消，desktop UI 未改，需空载重跑。全部本地提交未推送，`main` 相对
+`origin/main` ahead 84、behind 0、工作区干净。**未执行 `git push`。**
