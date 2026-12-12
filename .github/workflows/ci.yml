@@ -91,7 +91,7 @@ jobs:
           # the config schema between them is not compatible (v1 -> v2 moved
           # issues.exclude-rules), which is how lint started failing on a
           # config it used to pass.
-          version: v2.15.0
+          version: v2.16.0
           args: --timeout=5m -D errcheck
 
   # The desktop shell is a nested module (Go 1.27, MyGo) and `go test ./...`
@@ -133,7 +133,7 @@ jobs:
       # the same bar as the rest of the repository.
       - uses: golangci/golangci-lint-action@v9
         with:
-          version: v2.15.0
+          version: v2.16.0
           working-directory: desktop
           args: --timeout=5m -D errcheck
 
