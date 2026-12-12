@@ -190,4 +190,4 @@ lottery 100k 的 225x 在 bench/ 缺配对 LIKE 臂，只能判方向。详见
 通过（3m15s）、10k 导入复跑 1.407s；全量桌面 race 在外部 load 86 下失败于
 `TestBackgroundBurnReturnsFocusAfterCompletion`，该测试定向 3 次通过，第二次
 load 179 时取消，desktop UI 未改，需空载重跑。全部本地提交未推送，`main` 相对
-`origin/main` ahead 84、behind 0、工作区干净。**未执行 `git push`。**
+`origin/main` ahead 85+、behind 0、工作区干净。**未执行 `git push`。**

@@ -43,7 +43,7 @@
    `AURORA_API_KEY`/`AURORA_SERVER_HOST`/`AURORA_SERVER_PORT`；裸 AutomaticEnv
    实际匹配 `HTTP.TIMEOUT`/`LOG.LEVEL` 这类未文档化名字，并优先于 BindEnv/配置/
    默认值。未采用 SetEnvPrefix 方案，避免无声扩大约 18 个键的环境面。
-8. **推送：未执行。** `main` 相对 `origin/main` **ahead 84、behind 0**，工作区
+8. **推送：未执行。** `main` 相对 `origin/main` **ahead 85+、behind 0**，工作区
    干净；远程是 `git@github.com:pplmx/aurora.git`。是否推送由用户决定。
 
 ## 2. 基准复核（摘要）
