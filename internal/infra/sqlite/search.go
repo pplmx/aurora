@@ -115,6 +115,14 @@ func listMatching[T any](database *sql.DB, ftsEnabled bool, term string, search 
 // idempotent, so both the self-bootstrap path (a fresh API/desktop database
 // never runs migrations) and the matching migration can call it on an existing
 // database without rebuilding anything.
+//
+// The backfill is deliberately one atomic INSERT rather than a series of
+// autocommit chunks. Phase 16 measured both on the 72k/207k legacy shapes: the
+// chunked variant cut one statement's write-lock hold to a p95 of 0.1-0.2 s,
+// but made the backfill 8-83% slower end to end, and a concurrent writer still
+// waited seconds between chunks because SQLite's busy handler backs off past
+// the sub-millisecond inter-chunk gaps. The measurements and the rejected
+// designs are in docs/quality/phase16-fts-maintenance.md.
 func ensureFTSTable(db *sql.DB, t ftsTable) error {
 	columns := strings.Join(t.columns, ", ")
 	newValues := make([]string, len(t.columns))
