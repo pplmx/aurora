@@ -248,6 +248,34 @@ port = 9123
 	assert.Equal(t, 9081, cfg.Server.Port, "env port must beat the config file")
 }
 
+// TestLoad_EnvSurfaceIsExplicit pins the phase-16 decision: the loader's
+// environment surface is exactly the three explicitly bound variables.
+//
+// The dotted names are what a bare viper.AutomaticEnv() matches -- Viper
+// upper-cases the key without replacing "." -- and Viper consults that lookup
+// before the explicit bindings, the config file and the defaults, so "LOG.LEVEL"
+// used to beat the default "info". The AURORA_ prefix spellings are what a
+// deliberate SetEnvPrefix/SetEnvKeyReplacer change would add for every key.
+// Neither may reach the loaded config; the documented variables are covered
+// above.
+func TestLoad_EnvSurfaceIsExplicit(t *testing.T) {
+	resetViper()
+	setDevEnv(t)
+	t.Cleanup(viper.Reset)
+
+	t.Setenv("LOG.LEVEL", "debug")
+	t.Setenv("API.RATELIMIT.REQUESTS", "999")
+	t.Setenv("AURORA_LOG_LEVEL", "debug")
+	t.Setenv("AURORA_DB_PATH", filepath.Join(t.TempDir(), "other.db"))
+
+	cfg, err := Load()
+	require.NoError(t, err)
+	assert.Equal(t, "info", cfg.Log.Level, "LOG.LEVEL is not a documented environment spelling")
+	assert.Equal(t, "./data/aurora.db", cfg.DB.Path, "AURORA_DB_PATH is not a supported variable")
+	assert.Equal(t, 120, RateLimitRequests(),
+		"the dotted environment spelling must not override the default")
+}
+
 // TestLoad_RejectsInvalidServerPort keeps a bad environment or config value
 // from reaching resolveAddr. Port zero previously produced an ephemeral bind,
 // and values above 65535 failed only after the database, scheduler and outbox

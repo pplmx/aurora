@@ -105,6 +105,28 @@ func TestInitConfig_FallbackPath(t *testing.T) {
 	assert.NoError(t, configErr, "a config absent from the optional search paths must use defaults")
 }
 
+// TestInitConfig_IgnoresDottedEnvKeys pins the CLI half of the phase-16
+// decision: initConfig must not turn literal dotted environment names into
+// settings. Before the fix a bare viper.AutomaticEnv() made "HTTP.TIMEOUT" a
+// real override that beat the package defaults, even though no documentation
+// names that spelling (only the three AURORA_* variables bound by config.Load
+// have a documented form, and the CLI never reads those).
+func TestInitConfig_IgnoresDottedEnvKeys(t *testing.T) {
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+	cfgFile = ""
+	httpTimeout = ""
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("HTTP.TIMEOUT", "1s")
+
+	initConfig()
+
+	require.NoError(t, configErr)
+	assert.Equal(t, "10s", viper.GetString("http.timeout"),
+		"the literal dotted environment spelling is not a documented CLI source")
+	assert.Equal(t, "info", viper.GetString("log.level"))
+}
+
 func TestCliConfigLocaleAppliesWithoutLocaleEnvironment(t *testing.T) {
 	withTempDir(t, func(t *testing.T) {
 		configPath := filepath.Join(t.TempDir(), "aurora.toml")

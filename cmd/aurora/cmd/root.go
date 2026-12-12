@@ -201,7 +201,13 @@ func initConfig() {
 	setDefaultConfig()
 
 	_ = viper.BindPFlag("http.timeout", rootCmd.PersistentFlags().Lookup("http-timeout"))
-	viper.AutomaticEnv() // read in environment variables that match
+	// No viper.AutomaticEnv(): the CLI's settings come from flags and the
+	// config file. A bare AutomaticEnv matched only the literal dotted key
+	// ("HTTP.TIMEOUT"), never a documented AURORA_* variable, and it was
+	// consulted before this package's defaults. The three documented
+	// environment variables (AURORA_API_KEY / AURORA_SERVER_HOST /
+	// AURORA_SERVER_PORT) are bound explicitly in config.Load for the REST
+	// binary and the window; the CLI never reads them.
 
 	// A missing optional config during the $HOME/cwd search is fine. A missing
 	// explicit --config or any parse/read failure must abort before a command

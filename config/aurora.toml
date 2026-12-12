@@ -1,3 +1,10 @@
+# Environment variables: only AURORA_API_KEY, AURORA_SERVER_HOST and
+# AURORA_SERVER_PORT are read (plus AURORA_ENV=production, which enables the
+# production API-key checks). There is no generic AURORA_<SECTION>_<KEY>
+# override, and a dotted name such as HTTP.TIMEOUT is not a configuration
+# source: every other setting comes from this file, a flag, or the built-in
+# default. See docs/api.md and docs/quality/phase16-audit-config.md.
+
 [server]
 # Listen address for aurora-api. Precedence: flags (-H/--host, -p/--port), then
 # AURORA_SERVER_HOST / AURORA_SERVER_PORT, then this file.

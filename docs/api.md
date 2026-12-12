@@ -16,6 +16,11 @@ AURORA_SERVER_HOST=127.0.0.1 AURORA_SERVER_PORT=9090 ./aurora-api
 `[server]` 配置 > 默认 `0.0.0.0:8080`**。端口必须在 1–65535，越界在启动前拒绝；
 未知参数同样在启动前报错并提示用法。
 
+环境变量是显式且很小的面：只有 `AURORA_API_KEY`、`AURORA_SERVER_HOST`、
+`AURORA_SERVER_PORT` 会被读取，`AURORA_ENV=production` 只切换生产模式的密钥
+校验。不存在通用的 `AURORA_<SECTION>_<KEY>` 覆盖，形如 `HTTP.TIMEOUT` 的带点
+变量也不是配置来源；其余设置来自配置文件、命令行参数或内置默认值。
+
 配置文件默认按 `$HOME/aurora.toml` → `./config/aurora.toml` 查找，与 CLI 一致；
 `--config` 指定后只读该文件，文件缺失或无法解析会在绑定端口前失败，不会退回默认
 配置。

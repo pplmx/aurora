@@ -138,8 +138,8 @@ func load(explicitPath string) (*Config, error) {
 	// value operators placed in config/aurora.toml and ran on hardcoded
 	// defaults with no error (ISS-087, TASK-094). A missing file is fine (env
 	// + defaults); a present-but-unparseable file must fail loudly instead of
-	// silently running on defaults. Env vars (AURORA_API_KEY and friends) still
-	// take precedence over the file via AutomaticEnv/BindEnv below.
+	// silently running on defaults. The explicitly bound environment variables
+	// below still take precedence over the file.
 	if explicitPath != "" {
 		if err := ValidateExplicitConfigPath(explicitPath); err != nil {
 			return nil, err
@@ -158,16 +158,23 @@ func load(explicitPath string) (*Config, error) {
 		return nil, err
 	}
 
-	// The documented production mechanism for the API key is the
-	// AURORA_API_KEY environment variable (ErrMissingAPIKey names it), but
-	// Load() is called only by cmd/api, which never invoked AutomaticEnv the
-	// way the CLI's root.go does — and default env matching would look for
-	// "API.KEY", not "AURORA_API_KEY". Without this binding, cfg.API.Key was
-	// always empty: production started with ErrMissingAPIKey even when the
-	// operator set AURORA_API_KEY, and dev mode generated a fresh random key
-	// on every boot instead of honoring the operator's key. Bind the documented
-	// variable now so both paths receive it (v1.73, ISS-079).
-	viper.AutomaticEnv()
+	// The environment surface is explicit and deliberately small: exactly the
+	// three variables bound here. AURORA_API_KEY is the documented production
+	// key mechanism (ErrMissingAPIKey names it, v1.73/ISS-079: Load() used to
+	// read only the config file, so production always failed even when the
+	// operator set it). The listen-address pair completes the help's
+	// flag > env > config > default chain (TASK-273, ISS-269). AURORA_ENV is
+	// read with os.Getenv in resolveAPIKey: it selects validation behavior,
+	// not a config value.
+	//
+	// viper.AutomaticEnv() is intentionally NOT called. With no prefix it
+	// matches the literal dotted key ("API.KEY", "HTTP.TIMEOUT"), which is not
+	// the documented spelling, and Viper consults it before BindEnv, so a
+	// stray dotted environment name would beat the explicit bindings below.
+	// Pairing it with SetEnvPrefix("AURORA") + SetEnvKeyReplacer(".", "_")
+	// would instead turn every key in this loader into an undocumented
+	// AURORA_* variable. A larger surface must arrive as a reviewed change
+	// with tests and docs, not by re-enabling AutomaticEnv.
 	_ = viper.BindEnv("api.key", "AURORA_API_KEY")
 	// The listen host/port had no env channel either: after the round-150 flag
 	// surface work, `--host`/`--port` did not exist and config/aurora.toml was

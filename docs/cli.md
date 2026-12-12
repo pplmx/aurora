@@ -63,8 +63,8 @@ CLI 侧按上表的「数组」处理；`blockchain blocks` 两侧都是分页�
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | 列表：`lottery history`、`token list`、`token history`、`nft list`、`nft history`、`voting candidate list`、`voting voter list`、`voting session list`、`oracle source list` | 数组；空集合 `[]`                                                                                                                                            |
 | 分页：`blockchain blocks`                                                                                                                                                    | `{"blocks","total","limit","offset"}`，与 `/blockchain/blocks` 同形；空账本是 `"blocks": []`（不是 `null`）                                                  |
-| 单条读取：`lottery verify`、`token info`/`balance`/`allowance`、`nft get`、`oracle latest`、`voting results`                                                                  | 对应 REST 文档                                                                                                                                               |
-| 读数页：`oracle data`                                                                                                                                                        | `{"data":[…]}`——它是一条数据源的一页读数，不是单条读取；空页是 `"data": []`                                                                                |
+| 单条读取：`lottery verify`、`token info`/`balance`/`allowance`、`nft get`、`oracle latest`、`voting results`                                                                 | 对应 REST 文档                                                                                                                                               |
+| 读数页：`oracle data`                                                                                                                                                        | `{"data":[…]}`——它是一条数据源的一页读数，不是单条读取；空页是 `"data": []`                                                                                  |
 | 创建：`lottery create`、`nft mint`、`voting candidate add`、`voting session create`                                                                                          | 创建结果，含 `id`                                                                                                                                            |
 | 代币写：`token mint`/`transfer`/`approve`/`transfer-from`/`burn`                                                                                                             | 含 `id`、`block_height`、`timestamp`（unix 秒）                                                                                                              |
 | 投票写：`voting vote`、`voting session start`/`end`                                                                                                                          | 投票回执 `{id,session_id,candidate_id,block_height}` / 会期文档（与列表同形）                                                                                |
@@ -454,6 +454,11 @@ stderr 上不一定只有这一行。`[log] path` 生效时日志写进该目录
   执行前、`aurora-api` 在绑定端口前中止并指出具体键。`0s` 与负值不算错误，仍
   回退到默认值；但字符串形式不会绕过这条规则——`net/http` 会把非正的客户端
   超时当作完全不超时。
+- **环境变量不是通用配置来源**：CLI 的设置来自 `--config`/自动发现的配置文件
+  与内置默认值。`AURORA_API_KEY`、`AURORA_SERVER_HOST`、`AURORA_SERVER_PORT`
+  由 `aurora-api` 与桌面端使用的 `config.Load` 显式绑定，CLI 不读它们；也不存在
+  形如 `AURORA_LOG_LEVEL` 或 `HTTP.TIMEOUT` 的通用覆盖。语言环境变量
+  （`LC_ALL`、`LANGUAGE`、`LC_MESSAGES`、`LANG`）只影响界面语言。
 
 ## 日志与文件权限
 
